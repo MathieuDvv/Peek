@@ -99,12 +99,15 @@ final class Tab: NSObject {
     private var colorRevision = 0
     private var lastSnapshot = Date.distantPast
     private var themeHost: String?
+    /// True while Peek's own "can't open this page" page loads: it is not a visit.
+    private var showingErrorPage = false
+    private var errorNavigation: WKNavigation?
 
     var url: URL? { webView.url ?? pendingURL }
     var host: String? { url?.host?.lowercased() }
     var isBlank: Bool { !isPeekPage && (url == nil || url?.absoluteString == "about:blank") }
     /// Shows one of Peek's own pages (an answer or Settings) instead of the web view.
-    var isPeekPage: Bool { answer != nil || settingsPage != nil }
+    var isPeekPage: Bool { answer != nil || settingsPage != nil || historyPage != nil }
 
     /// A real web page (not blank, not an answer page): something Ask can read.
     var isWebPage: Bool { !isPeekPage && webView.url != nil && !isBlank }
@@ -112,9 +115,25 @@ final class Tab: NSObject {
     /// Set while the tab shows Settings.
     private(set) var settingsPage: SettingsView?
 
+    /// Set while the tab shows History.
+    private(set) var historyPage: HistoryView?
+
+    /// Turns this tab into the History page.
+    func showHistory(_ view: HistoryView) {
+        answer = nil
+        settingsPage = nil
+        historyPage = view
+        view.tab = self
+        title = "History"
+        favicon = HugeIcon.clock.image(size: 16, stroke: 1.7)
+        themeColor = nil
+        window?.tabDidChange(self)
+    }
+
     /// Turns this tab into the Settings page.
     func showSettings(_ view: SettingsView) {
         answer = nil
+        historyPage = nil
         settingsPage = view
         title = "Settings"
         favicon = HugeIcon.settings.image(size: 16, stroke: 1.7)
@@ -131,6 +150,7 @@ final class Tab: NSObject {
     func showAnswer(_ view: AnswerView) {
         if recentAnswer !== view { recentAnswer?.session.stop() }
         settingsPage = nil
+        historyPage = nil
         answer = view
         recentAnswer = view
         title = view.search.query
@@ -184,6 +204,7 @@ final class Tab: NSObject {
         guard isPeekPage else { return }
         answer = nil
         settingsPage = nil
+        historyPage = nil
         favicon = host.flatMap { Self.cachedFavicon(for: $0) }
         titleChanged()
     }
@@ -220,11 +241,16 @@ final class Tab: NSObject {
         guard !isPeekPage else { return }
         let t = webView.title ?? ""
         title = t.isEmpty ? (webView.url?.host ?? Browser.newTabTitle) : t
+        if !showingErrorPage, let url = webView.url { History.updateTitle(url, title: t) }
         changed(.title)
         scheduleColorUpdate(after: 0.3)
     }
 
     private func urlChanged() {
+        // Page loads are recorded when they commit; this catches in-page changes (pushState, #anchors).
+        if !webView.isLoading, !showingErrorPage, !isPeekPage, let url = webView.url {
+            History.record(url, title: webView.title)
+        }
         changed(.URL)
     }
 
@@ -293,6 +319,28 @@ final class Tab: NSObject {
     private static var faviconCache: [String: NSImage] = [:]
 
     static func cachedFavicon(for host: String) -> NSImage? { faviconCache[host.lowercased()] }
+
+    /// Lookups already started (or failed), so a site's icon is fetched once per launch.
+    private static var faviconLookups: [String: Task<NSImage?, Never>] = [:]
+
+    /// The site's icon for pages that aren't open, such as History rows: the cached one, or /favicon.ico.
+    static func favicon(for url: URL) async -> NSImage? {
+        guard let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        if let cached = faviconCache[host] { return cached }
+        if let lookup = faviconLookups[host] { return await lookup.value }
+        let scheme = url.scheme ?? "https"
+        let lookup = Task { () -> NSImage? in
+            guard let icon = URL(string: "\(scheme)://\(host)/favicon.ico"),
+                  let (data, resp) = try? await URLSession.shared.data(from: icon),
+                  (resp as? HTTPURLResponse)?.statusCode ?? 200 < 400,
+                  let img = NSImage(data: data), img.isValid, img.size.width > 0 else { return nil }
+            return img
+        }
+        faviconLookups[host] = lookup
+        let image = await lookup.value
+        if let image, faviconCache[host] == nil { faviconCache[host] = image }
+        return image
+    }
 
     private func fetchFavicon() {
         webView.evaluateJavaScript(PageScripts.favicons, in: nil, in: .defaultClient) { [weak self] result in
@@ -373,10 +421,18 @@ extension Tab: WKNavigationDelegate {
         if themeHost != newHost { themeColor = nil }
         themeHost = newHost
         favicon = Self.faviconCache[webView.url?.host?.lowercased() ?? ""]
+        if !showingErrorPage, let url = webView.url { History.record(url, title: nil) }
         window?.tabDidChange(self)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard navigation !== errorNavigation else { return }
+        showingErrorPage = false
+        errorNavigation = nil
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if !showingErrorPage, let url = webView.url { History.updateTitle(url, title: webView.title) }
         scheduleColorUpdate(after: 0.08)
         fetchFavicon()
         changed(.loading)
@@ -395,7 +451,8 @@ extension Tab: WKNavigationDelegate {
         div{max-width:420px;text-align:center}h1{font-size:20px;color:CanvasText}</style></head>
         <body><div><h1>Peek can't open this page</h1><p>\(ns.localizedDescription)</p></div></body></html>
         """
-        webView.loadHTMLString(html, baseURL: (ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL))
+        errorNavigation = webView.loadHTMLString(html, baseURL: (ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL))
+        showingErrorPage = true
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

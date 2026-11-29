@@ -52,6 +52,7 @@ final class NewTabView: NSView {
         addChip.onClick = { [weak self] in self?.showTabMenu() }
         addChip.setAccessibilityLabel("Add an open tab to the question")
         composer.onAction = { [weak self] action in self?.run(action) }
+        composer.hostTab = tab
 
         logo.image = .peekMark
         logo.imageScaling = .scaleProportionallyUpOrDown
@@ -144,6 +145,12 @@ final class NewTabView: NSView {
             }
         case .chat(let q):
             controller?.answer(q, about: attached, in: tab)
+        case .switchTo(let target):
+            // The blank tab was only a way to get there: close it, like other browsers do.
+            guard let owner = target.window else { return }
+            owner.select(target)
+            owner.showWindow(nil)
+            if tab.isBlank { controller?.closeTab(tab) }
         }
     }
 

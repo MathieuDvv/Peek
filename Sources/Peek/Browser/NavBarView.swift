@@ -24,7 +24,7 @@ final class NavBarView: NSView {
     let address = AddressField()
     private let resultMode = ModeSwitch()
     var onResultMode: ((Bool, String) -> Void)?
-    private let addressPill = NSView()
+    let addressPill = NSView()
     /// 10pt for plain text; 2pt when the engine menu leads, so it sits evenly inside the bar.
     private var locationLeading: NSLayoutConstraint!
     let shield = NavBarView.button(.shieldOn, "Ad and tracker blocker")

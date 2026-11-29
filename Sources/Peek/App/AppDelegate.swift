@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var appearanceObserver: NSKeyValueObservation?
     private let extensionsMenu = NSMenu(title: "Extensions")
     private let bookmarksMenu = NSMenu(title: "Bookmarks")
+    private let historyMenu = NSMenu(title: "History")
     private var pendingOpenURLs: [URL] = []
     private var launched = false
 
@@ -52,12 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         saveSession()
+        History.flush()
         terminating = true
         return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) { if !terminating { saveSession() } }
-    func applicationDidResignActive(_ notification: Notification) { saveSession() }
+    func applicationDidResignActive(_ notification: Notification) { saveSession(); History.flush() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -191,6 +193,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.showWindow(nil)
     }
 
+    /// History opens in a tab: an existing History tab is brought forward, otherwise the blank active tab
+    /// or a new tab shows it.
+    @objc func showHistory(_ sender: Any?) {
+        for w in windows {
+            if let tab = w.tabs.first(where: { $0.historyPage != nil }) {
+                w.select(tab)
+                w.showWindow(nil)
+                return
+            }
+        }
+        let w = current ?? makeWindow(saved: nil)
+        let tab = w.activeTab.flatMap { $0.isBlank ? $0 : nil } ?? w.openTab(url: nil)
+        tab.showHistory(HistoryView())
+        w.select(tab, focus: false)
+        w.showWindow(nil)
+        w.focusActivePane()
+    }
+
+    @objc private func openHistoryItem(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        let browser = current ?? makeWindow(saved: nil)
+        if let tab = browser.activeTab, tab.isBlank { browser.load(url, in: tab) } else { browser.openTab(url: url) }
+    }
+
     @objc func installFromStore(_ sender: Any?) {
         let a = NSAlert()
         a.messageText = "Install from the Chrome Web Store"
@@ -259,6 +285,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Menu bar
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === historyMenu {
+            menu.removeAllItems()
+            menu.addItem(item("Back", #selector(goBack(_:)), "["))
+            menu.addItem(item("Forward", #selector(goForward(_:)), "]"))
+            menu.addItem(.separator())
+            menu.addItem(item("Show All History", #selector(showHistory(_:)), "y"))
+            menu.addItem(item("Reopen Closed Tab", #selector(reopenClosedTab(_:)), "t", [.command, .shift]))
+            let recent = History.entries.lazy.filter { $0.query == nil }.prefix(12)
+            if !recent.isEmpty {
+                menu.addItem(.separator())
+                let header = NSMenuItem(title: "Recently Visited", action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                menu.addItem(header)
+            }
+            for e in recent {
+                let name = e.title.isEmpty ? Suggestions.trimmed(e.url) : e.title
+                let link = item(name.count > 60 ? String(name.prefix(59)) + "…" : name, #selector(openHistoryItem(_:)), "")
+                link.representedObject = e.url
+                link.toolTip = e.url.absoluteString
+                link.image = e.url.host.flatMap { Tab.cachedFavicon(for: $0) }.map { img in
+                    let i = img.copy() as! NSImage
+                    i.size = NSSize(width: 16, height: 16)
+                    return i
+                }
+                menu.addItem(link)
+            }
+            return
+        }
         if menu === bookmarksMenu {
             menu.removeAllItems()
             let entries = Bookmarks.entries
@@ -358,9 +412,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fs.keyEquivalentModifierMask = [.command, .control]
         view.addItem(fs)
 
-        let history = NSMenu(title: "History")
-        history.addItem(item("Back", #selector(goBack(_:)), "["))
-        history.addItem(item("Forward", #selector(goForward(_:)), "]"))
+        // Filled in when opened (recent pages); the shortcuts must work before that.
+        historyMenu.delegate = self
+        historyMenu.addItem(item("Back", #selector(goBack(_:)), "["))
+        historyMenu.addItem(item("Forward", #selector(goForward(_:)), "]"))
+        historyMenu.addItem(.separator())
+        historyMenu.addItem(item("Show All History", #selector(showHistory(_:)), "y"))
 
         let tabs = NSMenu(title: "Tabs")
         tabs.addItem(item("Pin Tab", #selector(togglePin(_:)), "d"))
@@ -394,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
 
-        for (title, menu) in [("Peek", appMenu), ("File", file), ("Edit", edit), ("View", view), ("History", history),
+        for (title, menu) in [("Peek", appMenu), ("File", file), ("Edit", edit), ("View", view), ("History", historyMenu),
                               ("Bookmarks", bookmarksMenu),
                               ("Tabs", tabs), ("Extensions", extensionsMenu), ("Window", window)] {
             let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")

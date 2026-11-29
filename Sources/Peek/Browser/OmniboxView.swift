@@ -5,21 +5,29 @@ import AppKit
 /// button appears beside the text as soon as there is something to send.
 /// Questions put Chat first, addresses put Open first.
 final class OmniboxView: NSView, NSTextFieldDelegate {
-    enum Action { case open(URL), search(String), chat(String) }
+    enum Action { case open(URL), search(String), chat(String), switchTo(Tab) }
 
     let field = CenteredField()
     let chips = NSStackView()
     var onAction: ((Action) -> Void)?
 
     private let list = NSStackView()
-    private let send = HoverButton()
+    private let send = MetallicButton()
     private var rows: [SuggestionRow] = []
     private var selected = 0
     private var suggestTask: Task<Void, Never>?
+    /// What the user typed, without any inline-completed address after it.
+    private var typed = ""
+    private var completion: Suggestions.Completion?
+    private var engineSuggestions: [String] = []
+    /// Set by delete keys so the address isn't completed again right after the user removed it.
+    private var deleting = false
+    /// The tab this box belongs to: never offered as "Switch to Tab".
+    weak var hostTab: Tab?
     /// Context chips ("Add tabs") stay out of the way until there's text or a page is attached.
     var showsChips = false { didSet { updateChips() } }
     private static let fieldHeight: CGFloat = 40
-    private static let sendSize: CGFloat = 34
+    private static let sendSize: CGFloat = 36
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -42,8 +50,7 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
         list.setAccessibilityRole(.list)
         list.setAccessibilityLabel("Suggestions")
 
-        send.image = HugeIcon.arrowUp.image(size: 18, stroke: 2, label: "Go")
-        send.cornerRadius = Self.sendSize / 2
+        send.icon = HugeIcon.arrowUp.image(size: 17, stroke: 2, label: "Go")
         send.target = self
         send.action = #selector(runSelected)
         send.toolTip = "Go (↩)"
@@ -77,7 +84,7 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
             chips.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
             list.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
         ])
-        rebuild(query: "", suggestions: [])
+        rebuild()
         updateColors()
     }
 
@@ -89,19 +96,19 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
     func focus() { window?.makeFirstResponder(field) }
 
     func clear() {
+        suggestTask?.cancel()
         field.stringValue = ""
-        rebuild(query: "", suggestions: [])
+        typed = ""
+        completion = nil
+        engineSuggestions = []
+        rebuild()
     }
 
     override func viewDidChangeEffectiveAppearance() { updateColors() }
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             field.textColor = .labelColor
-            send.baseColor = NSColor.labelColor.withAlphaComponent(0.92)
-            send.hoverColor = NSColor.labelColor.withAlphaComponent(0.75)
-            send.contentTintColor = dark ? .black : .white
         }
     }
 
@@ -110,14 +117,6 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
     }
 
     // MARK: Rows
-
-    private static var engineName: String {
-        let t = Prefs.searchTemplate
-        if t.contains("duckduckgo") { return "DuckDuckGo" }
-        if t.contains("kagi") { return "Kagi" }
-        if t.contains("bing") { return "Bing" }
-        return "Google"
-    }
 
     /// Questions and requests go to Chat by default; everything else is a search.
     static func looksLikeQuestion(_ q: String) -> Bool {
@@ -131,31 +130,11 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
         return starters.contains(first)
     }
 
-    private static func looksLikeAddress(_ q: String) -> URL? {
-        guard !q.contains(" "), q.contains(".") || q.contains("://") || q.hasPrefix("localhost") else { return nil }
-        return Browser.url(fromInput: q)
-    }
-
     /// Updates the rows in place: rows that stay (Search, Chat, a repeated suggestion) keep their view and
     /// only change text, so nothing blinks while typing; only genuinely new rows fade in.
-    private func rebuild(query q: String, suggestions: [String]) {
-        var specs: [SuggestionRow.Spec] = []
-        if !q.isEmpty {
-            let search = SuggestionRow.Spec(id: "search", icon: .search, title: q, detail: Self.engineName,
-                                            shortcut: "⇧⌘↩", action: .search(q))
-            let chat = SuggestionRow.Spec(id: "chat", icon: .chat, title: q, detail: "Chat", shortcut: "⌃⌘↩", action: .chat(q))
-            if let url = Self.looksLikeAddress(q) {
-                specs = [SuggestionRow.Spec(id: "open", icon: .globe, title: url.host ?? q, detail: "Open",
-                                            shortcut: nil, action: .open(url)), search, chat]
-            } else if Self.looksLikeQuestion(q) {
-                specs = [chat, search]
-            } else {
-                specs = [search, chat]
-            }
-            for s in suggestions.prefix(4) where s.lowercased() != q.lowercased() {
-                specs.append(.suggestion(s, typed: q))
-            }
-        }
+    private func rebuild() {
+        let q = typed.trimmingCharacters(in: .whitespaces)
+        let specs = Suggestions.rows(typed: q, completion: completion, engine: engineSuggestions, current: hostTab)
         var old = Dictionary(rows.map { ($0.identity, $0) }, uniquingKeysWith: { a, _ in a })
         var next: [SuggestionRow] = []
         for spec in specs {
@@ -204,17 +183,30 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
     // MARK: Typing
 
     func controlTextDidChange(_ obj: Notification) {
-        let q = field.stringValue.trimmingCharacters(in: .whitespaces)
-        rebuild(query: q, suggestions: [])
+        let text = field.currentEditor()?.string ?? field.stringValue
+        let previous = typed.trimmingCharacters(in: .whitespaces)
+        typed = text
+        if let editor = field.currentEditor() as? NSTextView {
+            completion = Suggestions.applyCompletion(to: editor, typed: text, allowed: !deleting)
+        } else {
+            completion = nil
+        }
+        deleting = false
+        let q = text.trimmingCharacters(in: .whitespaces)
+        // Keep the engine's list while it still fits what's typed, so rows don't flicker between keystrokes.
+        if !q.lowercased().hasPrefix(previous.lowercased()) || previous.isEmpty { engineSuggestions = [] }
+        engineSuggestions = engineSuggestions.filter { $0.lowercased().hasPrefix(q.lowercased()) }
+        rebuild()
         suggestTask?.cancel()
-        guard !q.isEmpty, Self.looksLikeAddress(q) == nil else { return }
+        guard !q.isEmpty, Suggestions.looksLikeAddress(q) == nil else { return }
         suggestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let list = await Self.fetchSuggestions(q)
-            guard !Task.isCancelled, let self, self.field.stringValue.trimmingCharacters(in: .whitespaces) == q else { return }
+            let list = await Suggestions.fetchEngineSuggestions(q)
+            guard !Task.isCancelled, let self, self.typed.trimmingCharacters(in: .whitespaces) == q else { return }
             let keep = self.rows.indices.contains(self.selected) ? self.selected : 0
-            self.rebuild(query: q, suggestions: list)
+            self.engineSuggestions = list
+            self.rebuild()
             self.select(keep)
         }
     }
@@ -223,8 +215,12 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.moveDown(_:)): select(selected + 1); return true
         case #selector(NSResponder.moveUp(_:)): select(selected - 1); return true
+        case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)),
+             #selector(NSResponder.deleteWordBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)):
+            deleting = true
+            return false
         case #selector(NSResponder.insertNewline(_:)):
-            let q = field.stringValue.trimmingCharacters(in: .whitespaces)
+            let q = typed.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty else { return true }
             let mods = NSApp.currentEvent?.modifierFlags ?? []
             if mods.contains([.command, .shift]) { onAction?(.search(q)) }
@@ -232,26 +228,19 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
             else { runSelected() }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            clear(); return true
+            // First Escape drops the completed part, the second clears the box.
+            if completion != nil, let editor = field.currentEditor() {
+                editor.string = typed
+                editor.selectedRange = NSRange(location: (typed as NSString).length, length: 0)
+                completion = nil
+                rebuild()
+            } else {
+                clear()
+            }
+            return true
         default:
             return false
         }
-    }
-
-    /// Search suggestions from the selected engine's suggestion endpoint (OpenSearch JSON: [query, [suggestions]]).
-    private static func fetchSuggestions(_ q: String) async -> [String] {
-        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? q
-        let t = Prefs.searchTemplate
-        let endpoint: String
-        if t.contains("duckduckgo") { endpoint = "https://duckduckgo.com/ac/?type=list&q=\(enc)" }
-        else if t.contains("bing") { endpoint = "https://api.bing.com/osjson.aspx?query=\(enc)" }
-        else if t.contains("google") { endpoint = "https://suggestqueries.google.com/complete/search?client=firefox&q=\(enc)" }
-        else { return [] }
-        guard let url = URL(string: endpoint),
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
-              json.count > 1, let list = json[1] as? [String] else { return [] }
-        return list
     }
 }
 
@@ -301,12 +290,15 @@ final class SuggestionRow: NSView {
         case .open: return "Open"
         case .chat: return "Ask Chat"
         case .search: return "Search"
+        case .switchTo: return "Switch to Tab"
         }
     }
 
     struct Spec {
         var id: String
         var icon: HugeIcon
+        /// A site's favicon, shown instead of `icon` when known.
+        var image: NSImage?
         var text: NSAttributedString
         var shortcut: String?
         var action: OmniboxView.Action
@@ -322,8 +314,8 @@ final class SuggestionRow: NSView {
             self.id = id; self.icon = icon; self.text = text; self.shortcut = shortcut; self.action = action; self.label = label
         }
 
-        /// A search suggestion; the part beyond what was typed is bold.
-        static func suggestion(_ suggestion: String, typed: String) -> Spec {
+        /// A search suggestion; the part beyond what was typed is bold. Earlier searches get a clock.
+        static func suggestion(_ suggestion: String, typed: String, past: Bool = false) -> Spec {
             let s = NSMutableAttributedString()
             if suggestion.lowercased().hasPrefix(typed.lowercased()) {
                 s.append(NSAttributedString(string: String(suggestion.prefix(typed.count)), attributes: [.font: NSFont.systemFont(ofSize: 14.5)]))
@@ -331,13 +323,51 @@ final class SuggestionRow: NSView {
             } else {
                 s.append(NSAttributedString(string: suggestion, attributes: [.font: NSFont.systemFont(ofSize: 14.5, weight: .semibold)]))
             }
-            return Spec(id: "s:" + suggestion.lowercased(), icon: .search, text: s, shortcut: nil,
-                        action: .search(suggestion), label: "Search for \(suggestion)")
+            if past {
+                s.append(NSAttributedString(string: "  —  Searched before", attributes: [.font: NSFont.systemFont(ofSize: 14.5), .detail: true]))
+            }
+            return Spec(id: "s:" + suggestion.lowercased(), icon: past ? .clock : .search, text: s, shortcut: nil,
+                        action: .search(suggestion), label: past ? "Search again for \(suggestion)" : "Search for \(suggestion)")
+        }
+
+        /// A page: its title (the typed words in bold) and its address in gray, with the site's icon.
+        static func page(id: String, url: URL, title: String, address: String, detail: String?, typed: String,
+                         action: OmniboxView.Action) -> Spec {
+            let name = title.isEmpty ? address : title
+            let s = NSMutableAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 14.5)])
+            let lower = name.lowercased() as NSString
+            for word in typed.lowercased().split(whereSeparator: \.isWhitespace) {
+                var range = lower.range(of: String(word))
+                // Prefer a match at the start of a word.
+                var search = NSRange(location: 0, length: lower.length)
+                while range.location != NSNotFound {
+                    if range.location == 0 || !CharacterSet.alphanumerics.contains(UnicodeScalar(lower.character(at: range.location - 1)) ?? " ") { break }
+                    search = NSRange(location: range.location + 1, length: lower.length - range.location - 1)
+                    range = lower.range(of: String(word), range: search)
+                }
+                if range.location != NSNotFound {
+                    s.addAttribute(.font, value: NSFont.systemFont(ofSize: 14.5, weight: .semibold), range: range)
+                }
+            }
+            let trailing = [title.isEmpty ? nil : address, detail].compactMap { $0 }.joined(separator: "  ·  ")
+            if !trailing.isEmpty {
+                s.append(NSAttributedString(string: "  —  " + trailing, attributes: [.font: NSFont.systemFont(ofSize: 14.5), .detail: true]))
+            }
+            let image = url.host.flatMap { Tab.cachedFavicon(for: $0) }
+            var spec = Spec(id: id, icon: detail == nil ? .globe : .tab, text: s, shortcut: nil, action: action,
+                            label: [name, detail ?? address].joined(separator: ", "))
+            spec.image = image
+            return spec
         }
     }
 
-    init(identity: String) {
+    /// The address bar's smaller rows: 13pt text in 30pt rows.
+    let compact: Bool
+    private var currentImage: NSImage?
+
+    init(identity: String, compact: Bool = false) {
         self.identity = identity
+        self.compact = compact
         action = .search("")
         super.init(frame: .zero)
         setUp()
@@ -345,8 +375,21 @@ final class SuggestionRow: NSView {
 
     func apply(_ spec: Spec) {
         action = spec.action
-        if icon.image == nil || currentIcon != spec.icon { icon.image = spec.icon.image(size: 16); currentIcon = spec.icon }
-        title = spec.text
+        let iconSize: CGFloat = compact ? 15 : 16
+        if let image = spec.image {
+            if currentImage !== image {
+                let copy = image.copy() as! NSImage
+                copy.size = NSSize(width: iconSize, height: iconSize)
+                icon.image = copy
+                currentImage = image
+                currentIcon = nil
+            }
+        } else if icon.image == nil || currentIcon != spec.icon || currentImage != nil {
+            icon.image = spec.icon.image(size: iconSize)
+            currentIcon = spec.icon
+            currentImage = nil
+        }
+        title = compact ? Self.resized(spec.text, to: 13) : spec.text
         shortcutLabel.stringValue = spec.shortcut ?? ""
         setAccessibilityLabel(spec.label)
         updateColors()
@@ -354,19 +397,35 @@ final class SuggestionRow: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func resized(_ text: NSAttributedString, to size: CGFloat) -> NSAttributedString {
+        let t = NSMutableAttributedString(attributedString: text)
+        t.enumerateAttribute(.font, in: NSRange(location: 0, length: t.length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            t.addAttribute(.font, value: NSFontManager.shared.convert(font, toSize: size), range: range)
+        }
+        return t
+    }
+
+    /// The address bar's list lives in a panel that never becomes key: the first click must count.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     private func setUp() {
         label.lineBreakMode = .byTruncatingTail
-        shortcutLabel.font = .systemFont(ofSize: 12)
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.cell?.wraps = false
+        shortcutLabel.font = .systemFont(ofSize: compact ? 11 : 12)
         for v in [icon, label, shortcutLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 36),
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            heightAnchor.constraint(equalToConstant: compact ? 30 : 36),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: compact ? 10 : 14),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 16),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            icon.widthAnchor.constraint(equalToConstant: compact ? 15 : 16),
+            icon.heightAnchor.constraint(equalToConstant: compact ? 15 : 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: compact ? 10 : 12),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: shortcutLabel.leadingAnchor, constant: -10),
             shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -389,8 +448,12 @@ final class SuggestionRow: NSView {
         t.enumerateAttribute(.detail, in: NSRange(location: 0, length: t.length)) { value, range, _ in
             if value != nil { t.addAttribute(.foregroundColor, value: detail, range: range) }
         }
+        let truncating = NSMutableParagraphStyle()
+        truncating.lineBreakMode = .byTruncatingTail
+        t.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: t.length))
         label.attributedStringValue = t
         icon.contentTintColor = main
+        icon.alphaValue = currentImage != nil && !isSelected ? 0.85 : 1
         shortcutLabel.textColor = isSelected ? .secondaryLabelColor : .clear
     }
 
@@ -399,7 +462,8 @@ final class SuggestionRow: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard highlight > 0 else { return }
         NSColor.labelColor.withAlphaComponent(0.07 * highlight).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+        let r: CGFloat = compact ? 7 : 10
+        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
     }
 
     override func mouseEntered(with event: NSEvent) { onHover?() }

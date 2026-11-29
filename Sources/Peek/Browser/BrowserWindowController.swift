@@ -15,14 +15,27 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private(set) weak var activeTab: Tab?
 
     let strip = TabStripView()
-    let navBar = NavBarView()
-    private let webContainer = NSSplitView()
+    /// The toolbar under the tabs. Side by side, each pane has its own instead and this one hides.
+    let mainBar = NavBarView()
+    /// The toolbar of the tab being worked in: the pane's own when side by side.
+    var navBar: NavBarView { (isSplitVisible ? activeTab.flatMap { panes[$0]?.bar } : nil) ?? mainBar }
+    /// Address suggestions, one per toolbar.
+    private var suggestionLists: [ObjectIdentifier: AddressSuggestions] = [:]
+    private var webContainerBelowBar: NSLayoutConstraint!
+    private var webContainerAtTop: NSLayoutConstraint!
+    private let webContainer = IslandSplitView()
     private var splitPairs: [(left: Tab, right: Tab)] = []
     private var panes: [Tab: BrowserPane] = [:]
     /// Constraints that switch between "Ask closed" (page card full width) and "Ask open" (the panel is its
     /// own full-height card on the right, and the tabs and page card end before it).
     private var askClosedConstraints: [NSLayoutConstraint] = []
     private var askOpenConstraints: [NSLayoutConstraint] = []
+    /// Side by side without Chat: the panes are islands inset on the neutral container, like with Chat open.
+    private var splitConstraints: [NSLayoutConstraint] = []
+    /// Two panes are showing.
+    private var isSplitVisible: Bool { webContainer.arrangedSubviews.count == 2 }
+    /// Chat open or side by side: pages sit on their own rounded cards on the neutral container.
+    private var usesIslands: Bool { isAskOpen || isSplitVisible }
     lazy var askPanel = AskPanel(controller: self)
     private var extensionButtons: [ObjectIdentifier: NSButton] = [:]
 
@@ -104,8 +117,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         card.layer?.cornerRadius = Chrome.containerRadius
         card.layer?.masksToBounds = true
         webContainer.wantsLayer = true
-        webContainer.layer?.cornerRadius = Chrome.containerRadius - Chrome.inset
-        webContainer.layer?.masksToBounds = true
         webContainer.isVertical = true
         webContainer.dividerStyle = .thin
         webContainer.delegate = self
@@ -117,7 +128,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
-        for v in [navBar, webContainer, askPanel] as [NSView] {
+        for v in [mainBar, webContainer, askPanel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(v)
         }
@@ -135,10 +146,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             card.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: i),
             card.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -i),
             card.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -i),
-            navBar.topAnchor.constraint(equalTo: card.topAnchor),
-            navBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            navBar.heightAnchor.constraint(equalToConstant: NavBarView.height),
-            webContainer.topAnchor.constraint(equalTo: navBar.bottomAnchor),
+            mainBar.topAnchor.constraint(equalTo: card.topAnchor),
+            mainBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            mainBar.heightAnchor.constraint(equalToConstant: NavBarView.height),
             askPanel.topAnchor.constraint(equalTo: card.topAnchor),
             askPanel.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             askPanel.trailingAnchor.constraint(equalTo: card.trailingAnchor),
@@ -149,31 +159,61 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Chat closed: the page fills the container (one surface in the page's color).
         // Chat open: the page becomes an inset card on the gray container, beside the panel.
         askClosedConstraints = [
-            navBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            mainBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             webContainer.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             webContainer.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             webContainer.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ]
         askOpenConstraints = [
-            navBar.trailingAnchor.constraint(equalTo: askPanel.leadingAnchor),
+            mainBar.trailingAnchor.constraint(equalTo: askPanel.leadingAnchor),
             webContainer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: i),
             webContainer.trailingAnchor.constraint(equalTo: askPanel.leadingAnchor),
             webContainer.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -i),
         ]
+        splitConstraints = [
+            mainBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            webContainer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: i),
+            webContainer.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -i),
+            webContainer.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -i),
+        ]
         NSLayoutConstraint.activate(askClosedConstraints)
 
-        navBar.onAppearanceChange = { [weak self] in self?.applyChromeColors() }
-        navBar.back.target = self; navBar.back.action = #selector(goBack)
-        navBar.forward.target = self; navBar.forward.action = #selector(goForward)
-        navBar.reload.target = self; navBar.reload.action = #selector(reloadPage)
-        navBar.address.target = self; navBar.address.action = #selector(addressEntered)
-        navBar.onResultMode = { [weak self] isChat, text in self?.submitResult(text, asChat: isChat) }
-        navBar.chat.target = self; navBar.chat.action = #selector(chatButton)
-        navBar.shield.target = self; navBar.shield.action = #selector(toggleBlockerForSite)
-        navBar.pictureInPicture.target = self; navBar.pictureInPicture.action = #selector(togglePictureInPicture)
-        navBar.unpinnedExtensions.target = self
-        navBar.unpinnedExtensions.action = #selector(showUnpinnedExtensions)
+        webContainerBelowBar = webContainer.topAnchor.constraint(equalTo: mainBar.bottomAnchor)
+        webContainerAtTop = webContainer.topAnchor.constraint(equalTo: card.topAnchor, constant: i)
+        webContainerBelowBar.isActive = true
+        wire(mainBar)
         positionTrafficLights()
+    }
+
+    /// Points a toolbar's controls at this window. Buttons act on the active tab, and clicking in a pane's
+    /// own toolbar makes that pane active first, so one set of actions serves every toolbar.
+    func wire(_ bar: NavBarView) {
+        bar.onAppearanceChange = { [weak self] in self?.applyChromeColors() }
+        bar.back.target = self; bar.back.action = #selector(goBack)
+        bar.forward.target = self; bar.forward.action = #selector(goForward)
+        bar.reload.target = self; bar.reload.action = #selector(reloadPage)
+        bar.address.target = self; bar.address.action = #selector(addressEntered)
+        bar.onResultMode = { [weak self] isChat, text in self?.submitResult(text, asChat: isChat) }
+        bar.chat.target = self; bar.chat.action = #selector(chatButton)
+        bar.shield.target = self; bar.shield.action = #selector(toggleBlockerForSite)
+        bar.pictureInPicture.target = self; bar.pictureInPicture.action = #selector(togglePictureInPicture)
+        bar.unpinnedExtensions.target = self
+        bar.unpinnedExtensions.action = #selector(showUnpinnedExtensions)
+        suggestionLists[ObjectIdentifier(bar)] = AddressSuggestions(controller: self, field: bar.address, anchor: bar.addressPill)
+    }
+
+    /// The toolbar showing `tab`, if it is on screen.
+    private func bar(for tab: Tab) -> NavBarView? {
+        if isSplitVisible { return panes[tab]?.bar }
+        return tab === activeTab ? mainBar : nil
+    }
+
+    /// The tabs on screen with their toolbars.
+    private var visibleBars: [(tab: Tab, bar: NavBarView)] {
+        if isSplitVisible {
+            return webContainer.arrangedSubviews.compactMap { ($0 as? BrowserPane).map { ($0.tab, $0.bar) } }
+        }
+        return activeTab.map { [($0, mainBar)] } ?? []
     }
 
     /// An empty compact toolbar makes the title bar taller and keeps the traffic lights centered in it;
@@ -270,6 +310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         activeTab = tab
         tab.lastActive = Date()
         updatePanes()
+        updateIslands()
         navBar.address.abortEditing()
         navBar.clearResultDraft()
         updateNavBar()
@@ -487,6 +528,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 tab.wake()
             }
         }
+        layoutChanged()
         webContainer.adjustSubviews()
         if visible.count == 2 {
             let midpoint = (webContainer.bounds.width - webContainer.dividerThickness) / 2
@@ -531,50 +573,70 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func tabDidChange(_ tab: Tab) {
         panes[tab]?.updateOverlay()
         strip.refresh(tab)
-        if tab === activeTab { updateNavBar() }
+        if bar(for: tab) != nil { updateNavBar() }
     }
 
     // MARK: Navigation bar
 
     private func updateNavBar() {
-        guard let tab = activeTab else { return }
-        let wv = tab.webView
-        navBar.back.isEnabled = wv.canGoBack
-        navBar.forward.isEnabled = wv.canGoForward
-        navBar.reload.image = (wv.isLoading ? HugeIcon.close : .reload).image(size: 17)
-        navBar.reload.setAccessibilityLabel(wv.isLoading ? "Stop loading" : "Reload")
-        navBar.showAddress(tab.url, title: tab.title, result: tab.resultSearch, isChat: tab.answer != nil)
-        window?.title = tab.title
+        guard let active = activeTab else { return }
+        for (tab, bar) in visibleBars { update(bar, for: tab) }
+        window?.title = active.title
         applyChromeColors()
-        refreshShield()
+        if isAskOpen { askPanel.updateToggle() }
+    }
+
+    private func update(_ bar: NavBarView, for tab: Tab) {
+        let wv = tab.webView
+        bar.back.isEnabled = wv.canGoBack
+        bar.forward.isEnabled = wv.canGoForward
+        bar.reload.image = (wv.isLoading ? HugeIcon.close : .reload).image(size: 17)
+        bar.reload.setAccessibilityLabel(wv.isLoading ? "Stop loading" : "Reload")
+        bar.showAddress(tab.url, title: tab.title, result: tab.resultSearch, isChat: tab.answer != nil)
+        updateShield(bar, for: tab)
         updatePictureInPictureButton(for: tab)
         // Hidden on the new tab page (it has its own question box) and while the Chat panel is open.
-        navBar.chat.isHidden = tab.isBlank || tab.isPeekPage || isAskOpen
-        if isAskOpen { askPanel.updateToggle() }
+        bar.chat.isHidden = tab.isBlank || tab.isPeekPage || isAskOpen
     }
 
     /// The active tab, toolbar and card share the page's header color.
     func applyChromeColors() {
         guard let content = window?.contentView else { return }
-        // Chat closed: the page's own color (white included). Chat open: the neutral gray, like Dia.
-        webContainer.layer?.cornerRadius = isAskOpen ? Chrome.containerRadius - Chrome.inset : 0
+        // One page: the page's own color (white included). Chat open or side by side: the neutral gray, like Dia.
         content.effectiveAppearance.performAsCurrentDrawingAppearance {
             let page = activeTab?.isBlank == true ? Chrome.newTabEdge : Chrome.page
-            let color: NSColor? = isAskOpen ? nil : (activeTab?.themeColor?.opaque(over: page) ?? page)
+            let color: NSColor? = usesIslands ? nil : (activeTab?.themeColor?.opaque(over: page) ?? page)
             let fill = color ?? Chrome.card
             strip.containerColor = fill
             // The active tab paints this same color. Apply both together to avoid a seam.
             BrowserMotion.setBackground(fill.cgColor, of: card, duration: 0)
-            navBar.apply(color: color)
+            if isSplitVisible {
+                // Each pane's toolbar takes its own page's color.
+                for (tab, bar) in visibleBars {
+                    let page = tab.isBlank ? Chrome.newTabEdge : Chrome.page
+                    let color = tab.themeColor?.opaque(over: page) ?? page
+                    BrowserMotion.setBackground(color.cgColor, of: bar, duration: 0)
+                    bar.apply(color: color)
+                }
+            } else {
+                mainBar.apply(color: color)
+            }
         }
         strip.needsDisplay = true
     }
 
     @objc func refreshShield() {
-        guard let tab = activeTab else { return }
+        for (tab, bar) in visibleBars { updateShield(bar, for: tab) }
+    }
+
+    private func updateShield(_ bar: NavBarView, for tab: Tab) {
         let host = tab.host
         let on = Prefs.blockerEnabled && !(host.map { Prefs.blockerAllowlist.contains($0) } ?? false)
-        navBar.setShield(on: on, available: Prefs.blockerEnabled && host != nil)
+        bar.setShield(on: on, available: Prefs.blockerEnabled && host != nil)
+    }
+
+    func focusActivePane() {
+        if let activeTab { panes[activeTab]?.focus() }
     }
 
     func focusAddress() {
@@ -582,8 +644,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func updatePictureInPictureButton(for tab: Tab) {
-        guard tab === activeTab else { return }
-        let button = navBar.pictureInPicture
+        guard let button = bar(for: tab)?.pictureInPicture else { return }
         let title = tab.isPictureInPictureActive ? "Exit Picture in Picture" : "Enter Picture in Picture"
         guard button.toolTip != title || button.isHidden != tab.pictureInPictureFrames.isEmpty else { return }
         button.isHidden = tab.pictureInPictureFrames.isEmpty
@@ -669,8 +730,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard open != isAskOpen, let content = window?.contentView else { return }
         content.layoutSubtreeIfNeeded()
         isAskOpen = open
-        NSLayoutConstraint.deactivate(open ? askClosedConstraints : askOpenConstraints)
-        NSLayoutConstraint.activate(open ? askOpenConstraints : askClosedConstraints)
+        activateLayoutConstraints()
+        updateIslands()
         if BrowserMotion.enabled(for: content) {
             if open && askPanel.isHidden {
                 askPanel.alphaValue = 0
@@ -697,36 +758,82 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateNavBar()
     }
 
+    // MARK: Islands
+
+    /// One of three layouts: Chat open, side by side, or the page filling the container.
+    private func activateLayoutConstraints() {
+        let wanted = isAskOpen ? askOpenConstraints : (isSplitVisible ? splitConstraints : askClosedConstraints)
+        let all = askOpenConstraints + splitConstraints + askClosedConstraints
+        NSLayoutConstraint.deactivate(all.filter { c in c.isActive && !wanted.contains { $0 === c } })
+        // Side by side, the panes reach up to the tabs: each has its own toolbar.
+        webContainerBelowBar.isActive = !isSplitVisible
+        webContainerAtTop.isActive = isSplitVisible
+        mainBar.isHidden = isSplitVisible
+        NSLayoutConstraint.activate(wanted)
+    }
+
+    /// Rounds the panes, opens the gap between them and outlines them when side by side.
+    private func updateIslands() {
+        let split = isSplitVisible
+        webContainer.gap = split ? Chrome.inset + 2 : 0
+        for (tab, pane) in panes {
+            pane.setIsland(usesIslands, split: split, active: tab === activeTab)
+        }
+    }
+
+    /// Moves between the full-page and the side-by-side layouts, animated like opening Chat.
+    private func layoutChanged() {
+        guard let content = window?.contentView else { return }
+        guard webContainerAtTop.isActive != isSplitVisible else { updateIslands(); updateNavBar(); return }
+        content.layoutSubtreeIfNeeded()
+        activateLayoutConstraints()
+        updateIslands()
+        if BrowserMotion.enabled(for: content) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = BrowserMotion.timing
+                context.allowsImplicitAnimation = true
+                content.layoutSubtreeIfNeeded()
+            }
+        }
+        strip.needsLayout = true
+        updateNavBar()
+        refreshExtensionButtons()
+    }
+
     // MARK: Extensions
 
     @objc func refreshExtensionButtons() {
         let manager = ExtensionManager.shared
         let contexts = manager.sortedContexts
-        navBar.extensions.arrangedSubviews.forEach { $0.removeFromSuperview() }
         extensionButtons.removeAll()
-        navBar.unpinnedExtensions.isHidden = contexts.allSatisfy { manager.isPinned($0.uniqueIdentifier) }
-        for ctx in contexts where manager.isPinned(ctx.uniqueIdentifier) {
-            let action = ctx.action(for: activeTab)
-            let b = NavBarView.button(.puzzle, ctx.webExtension.displayName ?? "Extension")
-            if let img = action?.icon(for: NSSize(width: 16, height: 16)) ?? ctx.webExtension.icon(for: NSSize(width: 16, height: 16)) {
-                img.size = NSSize(width: 16, height: 16)
-                b.image = img
+        // Every toolbar on screen shows the pinned extensions for its own tab; popups anchor to the active one.
+        for (tab, bar) in visibleBars {
+            bar.extensions.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            bar.unpinnedExtensions.isHidden = contexts.allSatisfy { manager.isPinned($0.uniqueIdentifier) }
+            for ctx in contexts where manager.isPinned(ctx.uniqueIdentifier) {
+                let action = ctx.action(for: tab)
+                let b = NavBarView.button(.puzzle, ctx.webExtension.displayName ?? "Extension")
+                if let img = action?.icon(for: NSSize(width: 16, height: 16)) ?? ctx.webExtension.icon(for: NSSize(width: 16, height: 16)) {
+                    img.size = NSSize(width: 16, height: 16)
+                    b.image = img
+                }
+                b.toolTip = action?.label.isEmpty == false ? action?.label : ctx.webExtension.displayName
+                if let badge = action?.badgeText, !badge.isEmpty {
+                    b.toolTip = "\(b.toolTip ?? "") (\(badge))"
+                }
+                b.isEnabled = action?.isEnabled ?? true
+                b.target = self
+                b.action = #selector(extensionButtonClicked(_:))
+                b.identifier = NSUserInterfaceItemIdentifier(ctx.uniqueIdentifier)
+                let menu = NSMenu()
+                let unpin = menu.addItem(withTitle: "Unpin from Toolbar", action: #selector(unpinExtension(_:)), keyEquivalent: "")
+                unpin.target = self
+                unpin.representedObject = ctx.uniqueIdentifier
+                b.menu = menu
+                bar.extensions.addArrangedSubview(b)
+                if tab === activeTab { extensionButtons[ObjectIdentifier(ctx)] = b }
             }
-            b.toolTip = action?.label.isEmpty == false ? action?.label : ctx.webExtension.displayName
-            if let badge = action?.badgeText, !badge.isEmpty {
-                b.toolTip = "\(b.toolTip ?? "") (\(badge))"
-            }
-            b.isEnabled = action?.isEnabled ?? true
-            b.target = self
-            b.action = #selector(extensionButtonClicked(_:))
-            b.identifier = NSUserInterfaceItemIdentifier(ctx.uniqueIdentifier)
-            let menu = NSMenu()
-            let unpin = menu.addItem(withTitle: "Unpin from Toolbar", action: #selector(unpinExtension(_:)), keyEquivalent: "")
-            unpin.target = self
-            unpin.representedObject = ctx.uniqueIdentifier
-            b.menu = menu
-            navBar.extensions.addArrangedSubview(b)
-            extensionButtons[ObjectIdentifier(ctx)] = b
         }
         applyChromeColors()
     }
@@ -789,6 +896,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return SavedWindow(tabs: list, active: active, frame: window.map { NSStringFromRect($0.frame) },
                            askOpen: isAskOpen, splitPairs: pairs.isEmpty ? nil : pairs)
     }
+}
+
+/// The split view between side-by-side panes: a plain gap instead of a drawn divider when they are islands.
+final class IslandSplitView: NSSplitView {
+    var gap: CGFloat = 0 { didSet { if gap != oldValue { adjustSubviews() } } }
+    override var dividerThickness: CGFloat { gap > 0 ? gap : super.dividerThickness }
+    override func drawDivider(in rect: NSRect) { if gap == 0 { super.drawDivider(in: rect) } }
 }
 
 extension BrowserWindowController: NSSplitViewDelegate {

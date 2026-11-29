@@ -16,7 +16,7 @@ Peek brings together persistent pins, side-by-side browsing, and page-aware Chat
 | **Keep your usual pages close** | Pinned pages preload in every window. Pin order stays in sync, and inactive unpinned tabs can close automatically. The new-tab page shows your bookmarks. |
 | **Browse side by side** | Pair two pages in one tab. Drag the pair as a unit, resize the divider, or close either pane from the tab strip. |
 | **Follow the page’s color** | The active tab and address bar adapt together as a site’s header changes. Hover over the compact address to reveal the full URL. |
-| **Search or ask** | Switch a query between web results and Chat in the same tab. Full-page Chat streams answers, and the Ask panel can include the current page and your selection. |
+| **Search or ask** | Suggestions draw on your open tabs, bookmarks, history and past searches, and known addresses complete as you type. Switch a query between web results and Chat in the same tab. Full-page Chat streams answers, and the Ask panel can include the current page and your selection. |
 | **Float a video** | Picture in Picture uses the macOS floating player for supported video. |
 | **Make it yours** | Install compatible Chrome Web Store or unpacked extensions. Unpinned extensions stay accessible from the toolbar menu. The built-in blocker can be turned off per site. |
 
@@ -37,6 +37,7 @@ The script builds and signs a local app bundle, including the layered Liquid Gla
 | --- | --- |
 | Pin or unpin the active tab | `⌘D` |
 | Bookmark the current page | `⇧⌘D` |
+| Show History | `⌘Y` |
 | Open a new tab beside the current one | `⌥⌘S` |
 | Toggle Picture in Picture | `⌥⌘P` |
 | Open Ask | `⌘E` |
