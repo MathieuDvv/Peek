@@ -16,8 +16,6 @@ final class QuickPeekBarSurface: NSView {
         shell.backgroundColor = NSColor.black.cgColor
         shell.cornerCurve = .continuous
         shell.cornerRadius = 24
-        shell.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
-        shell.borderWidth = 1
         layer?.addSublayer(shell)
         controls.wantsLayer = true
         addSubview(controls)

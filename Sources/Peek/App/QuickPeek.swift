@@ -24,8 +24,9 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let bar = KeyPanel(contentRect: .zero,
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let field = NSTextField()
-    private let modeChip = HoverButton()
-    private let icon = NSImageView()
+    private let mode = NSButton()
+    private let send = MetallicButton()
+    private var promptWidth: NSLayoutConstraint?
     private let surface = QuickPeekBarSurface()
     private var dismissal: Task<Void, Never>?
     private var isOpen = false
@@ -87,9 +88,6 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         bar.title = "Quick Peek"
         bar.isRestorable = false
 
-        icon.image = .newTabMark ?? HugeIcon.search.image(size: 16)
-        icon.contentTintColor = NSColor(white: 0.92, alpha: 1)
-        icon.imageScaling = .scaleNone
         field.font = .systemFont(ofSize: 15, weight: .medium)
         field.textColor = .white
         field.isBordered = false
@@ -99,39 +97,38 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.placeholderAttributedString = NSAttributedString(string: "Search or ask anything", attributes: [
-            .foregroundColor: NSColor(white: 0.68, alpha: 1), .font: NSFont.systemFont(ofSize: 15, weight: .medium),
+            .foregroundColor: NSColor(white: 0.64, alpha: 1), .font: field.font!,
         ])
         field.setAccessibilityLabel("Quick Peek")
-        modeChip.imagePosition = .imageLeading
-        modeChip.imageHugsTitle = true
-        modeChip.cornerRadius = 10
-        modeChip.horizontalPadding = 9
-        modeChip.layer?.cornerRadius = 10
-        modeChip.layer?.cornerCurve = .continuous
-        modeChip.layer?.borderWidth = 1
-        modeChip.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
-        modeChip.hoverColor = NSColor(white: 1, alpha: 0.12)
-        modeChip.contentTintColor = NSColor(white: 0.90, alpha: 1)
-        modeChip.target = self
-        modeChip.action = #selector(toggleMode)
-        modeChip.toolTip = "Switch between Search and Ask (Tab)"
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        mode.isBordered = false
+        mode.target = self
+        mode.action = #selector(toggleMode)
+        mode.toolTip = "Switch between Search and Ask (Tab)"
+        mode.setContentCompressionResistancePriority(.required, for: .horizontal)
+        send.icon = HugeIcon.arrowUp.image(size: 16, stroke: 1.8)
+        send.target = self
+        send.action = #selector(submitFromButton)
 
         let controls = surface.controls
-        for view in [icon, field, modeChip] as [NSView] {
+        for view in [field, mode, send] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(view)
         }
+        let width = field.widthAnchor.constraint(equalToConstant: 150)
+        width.priority = .defaultHigh
+        promptWidth = width
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: 14),
-            icon.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 9),
+            field.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: 19),
             field.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            field.trailingAnchor.constraint(equalTo: modeChip.leadingAnchor, constant: -8),
-            modeChip.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -9),
-            modeChip.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            modeChip.heightAnchor.constraint(equalToConstant: 27),
-            modeChip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+            width,
+            mode.leadingAnchor.constraint(equalTo: field.trailingAnchor, constant: 3),
+            mode.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
+            mode.trailingAnchor.constraint(lessThanOrEqualTo: send.leadingAnchor, constant: -8),
+            send.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -9),
+            send.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
+            send.widthAnchor.constraint(equalToConstant: 32),
+            send.heightAnchor.constraint(equalTo: send.widthAnchor),
         ])
         bar.contentView = surface
         updateMode()
@@ -182,9 +179,9 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if (notification.object as? NSWindow) === bar { hide() }
     }
 
-    private var asksChat: Bool {
-        forcedAsk ?? OmniboxView.looksLikeQuestion(field.stringValue)
-    }
+    private var prompt: String { field.currentEditor()?.string ?? field.stringValue }
+
+    private var asksChat: Bool { forcedAsk ?? OmniboxView.looksLikeQuestion(prompt) }
 
     @objc private func toggleMode() {
         forcedAsk = !asksChat
@@ -193,19 +190,34 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func updateMode() {
+        let text = prompt
+        let font = field.font ?? .systemFont(ofSize: 15, weight: .medium)
+        let visibleText = text.isEmpty ? field.placeholderAttributedString?.string ?? "" : text
+        promptWidth?.constant = ceil((visibleText as NSString).size(withAttributes: [.font: font]).width) + 6
+        send.isEnabled = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
         let ask = asksChat
         guard previousMode != ask else { return }
         previousMode = ask
-        let name = ask ? "Ask" : "Search"
-        modeChip.image = (ask ? HugeIcon.sparkles : .search).image(size: 13, stroke: 1.7)
-        modeChip.attributedTitle = NSAttributedString(string: name, attributes: [
-            .foregroundColor: NSColor(white: 0.90, alpha: 1), .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+        let name = ask ? "Chat" : "Search"
+        mode.attributedTitle = NSAttributedString(string: "– " + name, attributes: [
+            .foregroundColor: NSColor(white: 0.61, alpha: 1), .font: NSFont.systemFont(ofSize: 13, weight: .medium),
         ])
-        modeChip.setAccessibilityLabel("\(name) mode")
-        BrowserMotion.fadeIn(modeChip, from: 0.5)
+        mode.setAccessibilityLabel("\(name) mode")
+        send.setAccessibilityLabel(ask ? "Ask Chat" : "Search")
     }
 
     func controlTextDidChange(_ obj: Notification) { updateMode() }
+
+    @objc private func submitFromButton() { submit(ask: asksChat) }
+
+    private func submit(ask: Bool) {
+        let q = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        let source = bar.frame
+        hide(animated: false)
+        present(q, ask: ask, from: source)
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
@@ -214,13 +226,8 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             hide(); return true
         case #selector(NSResponder.insertNewline(_:)):
-            let q = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { return true }
             let mods = NSApp.currentEvent?.modifierFlags ?? []
-            let ask = mods.contains(.command) ? true : mods.contains(.shift) ? false : asksChat
-            let source = bar.frame
-            hide(animated: false)
-            present(q, ask: ask, from: source)
+            submit(ask: mods.contains(.command) ? true : mods.contains(.shift) ? false : asksChat)
             return true
         default:
             return false

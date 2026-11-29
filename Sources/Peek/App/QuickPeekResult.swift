@@ -302,7 +302,7 @@ private final class QuickPeekResultChrome: NSView {
     let back = NavBarView.button(.back, "Back (⌘[)")
     let forward = NavBarView.button(.forward, "Forward (⌘])")
     let reload = NavBarView.button(.reload, "Reload (⌘R)")
-    let open = HoverButton()
+    let open = MetallicButton()
     let island = NSView()
     private let header = NSView()
     private let toolbar = NSView()
@@ -311,7 +311,8 @@ private final class QuickPeekResultChrome: NSView {
     private let subtitle = NSTextField(labelWithString: "")
     private let symbol = NSImageView()
     private static let inset: CGFloat = 8
-    private static let headerHeight: CGFloat = 45
+    private static let headerHeight: CGFloat = 47
+    private var islandTop: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
     private var headerVisible = false
     private var pendingHeader: Bool?
@@ -321,10 +322,6 @@ private final class QuickPeekResultChrome: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         header.wantsLayer = true
-        header.layer?.cornerRadius = 15
-        header.layer?.cornerCurve = .continuous
-        header.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        header.layer?.borderWidth = 0.5
         setUpSurface(address, radius: 10)
         setUpSurface(island, radius: 14)
         island.layer?.masksToBounds = true
@@ -339,32 +336,9 @@ private final class QuickPeekResultChrome: NSView {
         symbol.imageScaling = .scaleNone
         symbol.contentTintColor = .secondaryLabelColor
 
-        open.title = "Open in Peek"
-        open.image = HugeIcon.arrowUpRight.image(size: 14)
-        open.imagePosition = .imageTrailing
-        open.imageHugsTitle = true
-        open.font = .systemFont(ofSize: 12, weight: .semibold)
-        open.cornerRadius = 12
-        open.horizontalPadding = 11
+        open.icon = HugeIcon.arrowUpRight.image(size: 15, stroke: 1.8)
         open.toolTip = "Open in Peek (⌘O)"
         open.setAccessibilityLabel("Open in Peek")
-        open.layer?.cornerRadius = open.cornerRadius
-        open.layer?.cornerCurve = .continuous
-        open.layer?.borderWidth = 1
-
-        let rim = MetallicRim()
-        rim.cornerRadius = open.cornerRadius
-        rim.rimWidth = 1.5
-        rim.intensity = 0.85
-        rim.patternSize = 48
-        rim.translatesAutoresizingMaskIntoConstraints = false
-        open.addSubview(rim)
-        NSLayoutConstraint.activate([
-            rim.topAnchor.constraint(equalTo: open.topAnchor),
-            rim.bottomAnchor.constraint(equalTo: open.bottomAnchor),
-            rim.leadingAnchor.constraint(equalTo: open.leadingAnchor),
-            rim.trailingAnchor.constraint(equalTo: open.trailingAnchor),
-        ])
         updateColors()
     }
 
@@ -398,12 +372,14 @@ private final class QuickPeekResultChrome: NSView {
         }
         body.translatesAutoresizingMaskIntoConstraints = false
         island.addSubview(body)
+        let top = island.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset)
+        islandTop = top
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
-            toolbar.topAnchor.constraint(equalTo: header.topAnchor, constant: 5),
+            toolbar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 80),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             toolbar.heightAnchor.constraint(equalToConstant: 32),
@@ -415,9 +391,10 @@ private final class QuickPeekResultChrome: NSView {
             addressContents.centerYAnchor.constraint(equalTo: address.centerYAnchor),
             symbol.widthAnchor.constraint(equalToConstant: 14),
             open.heightAnchor.constraint(equalToConstant: 30),
+            open.widthAnchor.constraint(equalTo: open.heightAnchor),
             open.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             open.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-            island.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset),
+            top,
             island.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
             island.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
             island.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset),
@@ -435,8 +412,6 @@ private final class QuickPeekResultChrome: NSView {
         } else {
             address.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor).isActive = true
         }
-        open.setContentHuggingPriority(.required, for: .horizontal)
-        open.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
     func resetHeader() {
@@ -497,7 +472,10 @@ private final class QuickPeekResultChrome: NSView {
         header.layer?.removeAllAnimations()
         header.alphaValue = visible ? 1 : 0
 
+        let top = visible ? Self.headerHeight : Self.inset
         guard animated, BrowserMotion.enabled(for: self) else {
+            islandTop?.constant = top
+            layoutSubtreeIfNeeded()
             header.isHidden = !visible
             for control in controls {
                 control.alphaValue = header.alphaValue
@@ -515,12 +493,13 @@ private final class QuickPeekResultChrome: NSView {
         let duration: TimeInterval = visible ? 0.24 : 0.19
         if let layer = header.layer {
             BrowserMotion.animate(layer, keyPath: "opacity", from: oldOpacity, to: visible ? 1 : 0, duration: duration)
-            BrowserMotion.animate(layer, keyPath: "transform.translation.y", from: visible ? 8 : 0,
-                                  to: visible ? 0 : 8, duration: duration)
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = BrowserMotion.timing
+            context.allowsImplicitAnimation = true
+            islandTop?.constant = top
+            layoutSubtreeIfNeeded()
             for control in controls { control.animator().alphaValue = visible ? 1 : 0 }
         } completionHandler: { [weak self] in
             Task { @MainActor in
@@ -549,7 +528,6 @@ private final class QuickPeekResultChrome: NSView {
 
     func setTitle(_ text: String, subtitle detail: String?, icon: HugeIcon) {
         title.stringValue = text
-        title.toolTip = text
         subtitle.stringValue = detail ?? ""
         subtitle.isHidden = detail == nil
         symbol.image = icon.image(size: 14, stroke: 1.65)
@@ -568,15 +546,11 @@ private final class QuickPeekResultChrome: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = Chrome.frame.cgColor
             header.layer?.backgroundColor = Chrome.frame.cgColor
-            header.layer?.borderColor = NSColor.separatorColor.cgColor
             address.layer?.backgroundColor = Chrome.card.cgColor
             address.layer?.borderColor = NSColor.separatorColor.cgColor
             island.layer?.backgroundColor = Chrome.page.cgColor
             island.layer?.borderColor = NSColor.separatorColor.cgColor
-            open.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.20).cgColor
         }
-        open.baseColor = Chrome.card
-        open.contentTintColor = .labelColor
         for button in [back, forward, reload] { button.contentTintColor = .secondaryLabelColor }
     }
 }

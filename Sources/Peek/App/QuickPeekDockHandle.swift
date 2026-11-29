@@ -35,7 +35,6 @@ final class QuickPeekDockHandle {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.animationBehavior = .none
-        button.cornerRadius = 8
         button.contentTintColor = .secondaryLabelColor
         button.target = target
         button.action = action
@@ -63,21 +62,44 @@ final class QuickPeekDockHandle {
     func hide() { window.orderOut(nil) }
 }
 
-private final class QuickPeekHandleButton: HoverButton {
+private final class QuickPeekHandleButton: NSButton {
     private var edge: QuickPeekEdge = .right
     private var pointsRight = false
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        imagePosition = .imageOnly
+        title = ""
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        tracking = area
+        addTrackingArea(area)
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func configure(edge: QuickPeekEdge, pointsRight: Bool, tucked: Bool) {
         if self.edge != edge { self.edge = edge; needsDisplay = true }
         let title = tucked ? "Show Quick Peek" : "Hide Quick Peek"
-        if toolTip != title || self.pointsRight != pointsRight {
+        if accessibilityLabel() != title || self.pointsRight != pointsRight {
             self.pointsRight = pointsRight
             let icon: HugeIcon = pointsRight ? .forward : .back
             image = icon.image(size: 13, stroke: 1.6, label: title)
             setAccessibilityLabel(title)
-            toolTip = title
             window?.title = title
         }
     }
@@ -100,7 +122,10 @@ private final class QuickPeekHandleButton: HoverButton {
                    controlPoint2: NSPoint(x: outside + edge.outward * 3, y: rect.maxY))
         path.line(to: NSPoint(x: seam, y: rect.maxY))
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            Chrome.frame.setFill()
+            let fill = hovering || isHighlighted
+                ? Chrome.frame.blended(withFraction: isHighlighted ? 0.16 : 0.09, of: .labelColor) ?? Chrome.frame
+                : Chrome.frame
+            fill.setFill()
             path.fill()
             NSColor.labelColor.withAlphaComponent(0.10).setStroke()
             path.lineWidth = 0.5
