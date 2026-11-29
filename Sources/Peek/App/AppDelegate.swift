@@ -220,19 +220,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func newTab(_ sender: Any?) { (current ?? makeWindow(saved: nil)).newTab() }
     @objc func closeTab(_ sender: Any?) {
+        if let panel = NSApp.keyWindow as? ResultPanel { panel.close(); return }
         if let w = NSApp.keyWindow, !(w.windowController is BrowserWindowController) { w.performClose(nil); return }
         if let c = current, let t = c.activeTab { c.closeTabGroup(containing: t) }
     }
-    @objc func closeWindow(_ sender: Any?) { NSApp.keyWindow?.performClose(nil) }
+    @objc func closeWindow(_ sender: Any?) {
+        if let panel = NSApp.keyWindow as? ResultPanel { panel.close() }
+        else { NSApp.keyWindow?.performClose(nil) }
+    }
     @objc func reopenClosedTab(_ sender: Any?) {
         guard let closed = recentlyClosed.popLast() else { return }
         browsingWindow.openTab(url: closed.url)
     }
     @objc func openLocation(_ sender: Any?) { current?.focusAddress() }
-    @objc func reload(_ sender: Any?) { current?.reloadPage() }
+    @objc func reload(_ sender: Any?) {
+        if let panel = NSApp.keyWindow as? ResultPanel { panel.navigate("r") }
+        else { current?.reloadPage() }
+    }
     @objc func hardReload(_ sender: Any?) { current?.activeTab?.webView.reloadFromOrigin() }
-    @objc func goBack(_ sender: Any?) { current?.goBack() }
-    @objc func goForward(_ sender: Any?) { current?.goForward() }
+    @objc func goBack(_ sender: Any?) {
+        if let panel = NSApp.keyWindow as? ResultPanel { panel.navigate("[") }
+        else { current?.goBack() }
+    }
+
+    @objc func goForward(_ sender: Any?) {
+        if let panel = NSApp.keyWindow as? ResultPanel { panel.navigate("]") }
+        else { current?.goForward() }
+    }
     @objc func nextTab(_ sender: Any?) { current?.selectAdjacentTab(1) }
     @objc func previousTab(_ sender: Any?) { current?.selectAdjacentTab(-1) }
     @objc func selectTabNumber(_ sender: NSMenuItem) { current?.selectTab(at: sender.tag) }
