@@ -25,7 +25,7 @@ enum SitePermissions {
 
     private static let key = "sitePermissions"
 
-    /// "host|kind" → true (allowed) or false (denied).
+    /// The origin and permission kind map to the saved answer.
     static var decisions: [String: Bool] {
         get { UserDefaults.standard.dictionary(forKey: key) as? [String: Bool] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: key) }
@@ -35,12 +35,17 @@ enum SitePermissions {
 
     static func reset() { decisions = [:] }
 
-    static func decide(host: String, kind: Kind, in window: NSWindow?) async -> WKPermissionDecision {
-        let id = "\(host)|\(kind.rawValue)"
-        if let known = decisions[id] { return known ? .grant : .deny }
+    static func decide(origin: WKSecurityOrigin, kind: Kind, in window: NSWindow?,
+                       remember: Bool) async -> WKPermissionDecision {
+        let host = origin.host
+        guard !host.isEmpty else { return .deny }
+        let id = "\(origin.protocol)://\(host):\(origin.port)|\(kind.rawValue)"
+        if remember, let known = decisions[id] { return known ? .grant : .deny }
         let alert = NSAlert()
         alert.messageText = "Allow \(host) to use \(kind.phrase)?"
-        alert.informativeText = "Peek remembers your answer for this site. Change it in Settings ▸ Privacy."
+        alert.informativeText = remember
+            ? "Peek remembers your answer for this site. Reset it in Settings ▸ Privacy."
+            : "This answer applies to the current request."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don't Allow")
         let response: NSApplication.ModalResponse
@@ -50,7 +55,7 @@ enum SitePermissions {
             response = alert.runModal()
         }
         let allowed = response == .alertFirstButtonReturn
-        decisions[id] = allowed
+        if remember { decisions[id] = allowed }
         return allowed ? .grant : .deny
     }
 }

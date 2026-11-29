@@ -89,12 +89,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 append(t)
                 restored[index] = t
             }
-            for pair in saved.splitPairs ?? [] where pair.count == 2 {
-                if let left = restored[pair[0]], let right = restored[pair[1]], left !== right,
-                   splitPartner(of: left) == nil, splitPartner(of: right) == nil {
-                    splitPairs.append((left, right))
-                }
-            }
+            restoreSplitPairs(saved.splitPairs ?? [], tabs: restored)
         }
         syncPinnedTabs()
         if let saved, let tab = restored[saved.active] ?? tabs.first {
@@ -106,7 +101,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(refreshShield), name: .blockerStatusDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshExtensionButtons), name: .extensionsDidChange, object: nil)
-        ExtensionManager.shared.controller.didOpenWindow(self)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didOpenWindow(self) }
         refreshExtensionButtons()
         strip.refreshSpace()
         if isPrivate {
@@ -250,16 +245,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         strip.needsLayout = true
-        ExtensionManager.shared.controller.didFocusWindow(self)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didFocusWindow(self) }
     }
 
     func windowWillClose(_ notification: Notification) {
         for t in tabs {
-            ExtensionManager.shared.controller.didCloseTab(t, windowIsClosing: true)
+            if !isPrivateWindow { ExtensionManager.shared.controller.didCloseTab(t, windowIsClosing: true) }
             t.close()
         }
         tabs.removeAll()
-        ExtensionManager.shared.controller.didCloseWindow(self)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didCloseWindow(self) }
         AppDelegate.shared.windowClosed(self)
     }
 
@@ -291,7 +286,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else {
             tabs.append(tab)
         }
-        ExtensionManager.shared.controller.didOpenTab(tab)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didOpenTab(tab) }
         strip.reload()
     }
 
@@ -301,7 +296,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let other, let i = tabs.firstIndex(of: other) { idx = i + 1 }
         idx = max(idx, tabs.lastIndex(where: \.isPinned).map { $0 + 1 } ?? 0)
         tabs.insert(tab, at: idx)
-        ExtensionManager.shared.controller.didOpenTab(tab)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didOpenTab(tab) }
         strip.reload()
         if activate { select(tab) }
     }
@@ -336,7 +331,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if focus { panes[tab]?.focus() }
         strip.reload()
         refreshExtensionButtons()
-        ExtensionManager.shared.controller.didActivateTab(tab, previousActiveTab: previous)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didActivateTab(tab, previousActiveTab: previous) }
         tab.scheduleColorUpdate(after: 0.08)
     }
 
@@ -355,7 +350,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             AppDelegate.shared.rememberClosed(url: u, title: tab.title)
         }
         tabs.remove(at: idx)
-        ExtensionManager.shared.controller.didCloseTab(tab, windowIsClosing: false)
+        if !isPrivateWindow { ExtensionManager.shared.controller.didCloseTab(tab, windowIsClosing: false) }
         if tab === activeTab {
             activeTab = nil
             if tabs.isEmpty {
@@ -372,7 +367,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func togglePin(_ tab: Tab) {
-        guard let idx = tabs.firstIndex(of: tab) else { return }
+        guard !isPrivateWindow, let idx = tabs.firstIndex(of: tab) else { return }
         if let pin = tab.pinID {
             PinnedTabs.entries = PinnedTabs.entries.filter { $0.id != pin }
             tab.pinID = nil
@@ -454,7 +449,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let ordered = groups.flatMap { $0 }
         tabs = ordered.filter(\.isPinned) + ordered.filter { !$0.isPinned }
         strip.reload()
-        for member in group {
+        for member in group where !isPrivateWindow {
             if let oldIndex = prior.firstIndex(of: member), tabs.firstIndex(of: member) != oldIndex {
                 ExtensionManager.shared.controller.didMoveTab(member, from: oldIndex, in: self)
             }
@@ -485,11 +480,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Puts tabs to sleep that haven't been looked at for `age` seconds (pinned ones only in other windows
     /// than the first, or when `includingPinned`).
-    func sleepIdleTabs(olderThan age: TimeInterval, includingPinned: Bool = false, force: Bool = false) {
+    func sleepIdleTabs(olderThan age: TimeInterval, includingPinned: Bool = false) {
         let cutoff = Date().addingTimeInterval(-age)
         for tab in tabs where panes[tab] == nil && tab.lastActive < cutoff && tab.canSleep {
             if tab.isPinned && !includingPinned && isPrimaryWindow { continue }
-            tab.sleep(force: force)
+            tab.sleep()
         }
     }
 
@@ -516,6 +511,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: Split view
+
+    func restoreSplitPairs(_ pairs: [[Int]], tabs: [Int: Tab]) {
+        for pair in pairs where pair.count == 2 {
+            if let left = tabs[pair[0]], let right = tabs[pair[1]], left !== right,
+               splitPartner(of: left) == nil, splitPartner(of: right) == nil {
+                splitPairs.append((left, right))
+            }
+        }
+    }
 
     func splitPartner(of tab: Tab) -> Tab? {
         guard let pair = splitPairs.first(where: { $0.left === tab || $0.right === tab }) else { return nil }
@@ -847,9 +851,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func toggleReader() {
         guard let tab = activeTab else { return }
         if tab.readerPage != nil { tab.hideReader(); panes[tab]?.focus(); return }
-        guard tab.isWebPage else { NSSound.beep(); return }
+        guard tab.isWebPage else { return }
+        let source = tab.webView
+        let url = source.url
         tab.webView.evaluateJavaScript(PageScripts.readerArticle, in: nil, in: .defaultClient) { [weak self, weak tab] result in
-            guard let self, let tab else { return }
+            guard let self, let tab, self.activeTab === tab, tab.webView === source, source.url == url else { return }
             guard let article = (try? result.get()) as? [String: Any] else {
                 let a = NSAlert()
                 a.messageText = "Reader isn't available for this page"
@@ -863,7 +869,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func printPage() {
-        guard let tab = activeTab, tab.isWebPage, let window else { NSSound.beep(); return }
+        guard let tab = activeTab, tab.isWebPage, let window else { return }
         let info = NSPrintInfo.shared
         info.horizontalPagination = .fit
         info.isVerticallyCentered = false
@@ -874,7 +880,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Saves the whole page as a PDF.
     func exportPDF() {
-        guard let tab = activeTab, tab.isWebPage, let window else { NSSound.beep(); return }
+        guard let tab = activeTab, tab.isWebPage, let window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         let name = tab.title.replacingOccurrences(of: "/", with: "-")
@@ -882,7 +888,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             tab.webView.createPDF(configuration: WKPDFConfiguration()) { result in
-                if case .success(let data) = result { try? data.write(to: url, options: .atomic) }
+                do {
+                    try result.get().write(to: url, options: .atomic)
+                } catch {
+                    let alert = NSAlert(error: error)
+                    alert.beginSheetModal(for: window)
+                }
             }
         }
     }
@@ -950,7 +961,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func refreshExtensionButtons() {
         let manager = ExtensionManager.shared
-        let contexts = manager.sortedContexts
+        let contexts = isPrivateWindow ? [] : manager.sortedContexts
         extensionButtons.removeAll()
         // Every toolbar on screen shows the pinned extensions for its own tab; popups anchor to the active one.
         for (tab, bar) in visibleBars {

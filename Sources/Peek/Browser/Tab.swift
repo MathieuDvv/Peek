@@ -9,7 +9,7 @@ enum Browser {
     static func makeConfiguration(dataStore: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = dataStore ?? .default()
-        c.webExtensionController = ExtensionManager.shared.controller
+        if dataStore?.isPersistent != false { c.webExtensionController = ExtensionManager.shared.controller }
         c.userContentController = WKUserContentController()
         HeaderColor.shared.install(in: c.userContentController)
         AudioMonitor.shared.install(in: c.userContentController)
@@ -80,7 +80,7 @@ final class PeekWebView: WKWebView {
         write.target = self
         menu.insertItem(.separator(), at: 0)
         menu.insertItem(write, at: 0)
-        let items = ExtensionManager.shared.contextMenuItems(for: tab)
+        let items = tab.isPrivate ? [] : ExtensionManager.shared.contextMenuItems(for: tab)
         if !items.isEmpty {
             menu.addItem(.separator())
             items.forEach { menu.addItem($0) }
@@ -237,18 +237,18 @@ final class Tab: NSObject {
     /// Whether the tab may be put to sleep now: not on screen, not a Peek page, not playing sound or
     /// floating in Picture in Picture.
     var canSleep: Bool {
-        !isAsleep && webView.superview == nil && webView.url != nil && !isPeekPage && answer == nil
+        !isAsleep && webView.superview == nil && webView.url != nil && !isPeekPage && !webView.isLoading
             && !isPlayingAudio && !isPictureInPictureActive
     }
 
     /// Unloads the page to free its memory, keeping its address, title, icon and scroll position.
-    /// Pages with typed-in text that hasn't been sent are left alone unless `force` (low memory).
-    func sleep(force: Bool = false) {
+    /// Pages with typed-in text that hasn't been sent are left alone.
+    func sleep() {
         guard canSleep, let url = webView.url else { return }
         webView.evaluateJavaScript(PageScripts.sleepState, in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.canSleep, self.webView.url == url else { return }
             let state = (try? result.get()) as? [String: Any]
-            if !force, state?["dirty"] as? Bool == true { return }
+            guard state?["dirty"] as? Bool == false else { return }
             self.restoreScroll = state?["y"] as? Double
             self.isAsleep = true
             self.pendingURL = url
@@ -284,6 +284,7 @@ final class Tab: NSObject {
     /// Memory used by the process showing this page (shared by pages of the same site), in bytes.
     var memoryFootprint: UInt64? {
         guard !isAsleep, webView.url != nil,
+              webView.responds(to: NSSelectorFromString("_webProcessIdentifier")),
               let pid = (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
         var info = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &info) {
@@ -293,6 +294,12 @@ final class Tab: NSObject {
     }
 
     func load(_ url: URL) {
+        restoreScroll = nil
+        isAsleep = false
+        loadPage(url)
+    }
+
+    private func loadPage(_ url: URL) {
         leaveAnswer()
         ContentBlocker.shared.prepare(self, for: url)
         pendingURL = nil
@@ -319,17 +326,14 @@ final class Tab: NSObject {
         settingsPage = nil
         historyPage = nil
         readerPage = nil
-        favicon = host.flatMap { Self.cachedFavicon(for: $0) }
+        favicon = isPrivate ? nil : host.flatMap { Self.cachedFavicon(for: $0) }
         titleChanged()
     }
 
     /// Loads a restored tab's URL the first time it is shown.
     func wake() {
-        if let u = pendingURL, webView.url == nil { load(u) }
-        if isAsleep {
-            isAsleep = false
-            if isMuted { isMuted = false; changed(.muted) }
-        }
+        isAsleep = false
+        if let url = pendingURL, webView.url == nil { loadPage(url) }
     }
 
     func restore(url: URL, title: String?) {
@@ -348,7 +352,7 @@ final class Tab: NSObject {
 
     private func changed(_ props: WKWebExtension.TabChangedProperties) {
         window?.tabDidChange(self)
-        ExtensionManager.shared.controller.didChangeTabProperties(props, for: self)
+        if !isPrivate { ExtensionManager.shared.controller.didChangeTabProperties(props, for: self) }
     }
 
     private func titleChanged() {
@@ -442,7 +446,11 @@ final class Tab: NSObject {
     }
 
     /// Drops icons held in memory (they stay on disk), when memory runs low.
-    static func trimFaviconCache() { faviconCache.removeAll() }
+    static func trimFaviconCache() {
+        faviconCache.removeAll()
+        faviconLookups.values.forEach { $0.cancel() }
+        faviconLookups.removeAll()
+    }
 
     /// Lookups already started (or failed), so a site's icon is fetched once per launch.
     private static var faviconLookups: [String: Task<NSImage?, Never>] = [:]
@@ -470,6 +478,7 @@ final class Tab: NSObject {
     }
 
     private func fetchFavicon() {
+        guard !isPrivate else { return }
         webView.evaluateJavaScript(PageScripts.favicons, in: nil, in: .defaultClient) { [weak self] result in
             var list: [URL] = []
             if case .success(let v) = result, let arr = v as? [String] { list = arr.compactMap(URL.init(string:)) }
@@ -478,7 +487,7 @@ final class Tab: NSObject {
     }
 
     private func loadFavicon(candidates: [URL]) {
-        guard let url, let host = url.host?.lowercased() else { return }
+        guard !isPrivate, let url, let host = url.host?.lowercased() else { return }
         if candidates.isEmpty, let cached = Self.cachedFavicon(for: host) { setFavicon(cached); return }
         var list = candidates
         if let base = URL(string: "\(url.scheme ?? "https")://\(host)/favicon.ico") { list.append(base) }
@@ -553,7 +562,7 @@ extension Tab: WKNavigationDelegate {
         let newHost = webView.url?.host?.lowercased()
         if themeHost != newHost { themeColor = nil }
         themeHost = newHost
-        favicon = webView.url?.host.flatMap { Self.cachedFavicon(for: $0) }
+        favicon = isPrivate ? nil : webView.url?.host.flatMap { Self.cachedFavicon(for: $0) }
         if !showingErrorPage, !isPrivate, let url = webView.url { History.record(url, title: nil) }
         if readerPage != nil { readerPage = nil }
         isPlayingAudio = false
@@ -616,8 +625,13 @@ extension Tab: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        await SitePermissions.decide(host: origin.host, kind: SitePermissions.Kind(type), in: webView.window)
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        Task {
+            let decision = await SitePermissions.decide(origin: origin, kind: SitePermissions.Kind(type),
+                                                        in: webView.window, remember: !isPrivate)
+            decisionHandler(decision)
+        }
     }
 
     func webViewDidClose(_ webView: WKWebView) {

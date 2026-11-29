@@ -44,10 +44,17 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let choice = Self.shortcuts.first(where: { $0.id == Prefs.quickPeekShortcut }), choice.id != "off" else { return }
         if !handlerInstalled {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var id = EventHotKeyID()
+                let status = GetEventParameter(event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID),
+                                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+                guard status == noErr, id.signature == OSType(0x5045454B), id.id == 1 else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 Task { @MainActor in QuickPeek.shared.toggle() }
                 return noErr
             }, 1, &spec, nil, nil)
+            guard status == noErr else { registrationFailed = true; return }
             handlerInstalled = true
         }
         let id = EventHotKeyID(signature: OSType(0x5045454B), id: 1) // 'PEEK'

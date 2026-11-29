@@ -12,9 +12,12 @@ enum WriteWithChat {
     """
 
     static func start(in tab: Tab) {
-        let window = tab.webView.window
-        tab.webView.evaluateJavaScript(PageScripts.focusedField, in: nil, in: .defaultClient) { result in
-            guard let field = (try? result.get()) as? [String: Any] else {
+        let source = tab.webView
+        let url = source.url
+        let window = source.window
+        source.evaluateJavaScript(PageScripts.focusedField, in: nil, in: .defaultClient) { result in
+            guard tab.webView === source, source.url == url else { return }
+            guard let field = (try? result.get()) as? [String: Any], let token = field["token"] as? String else {
                 alert("Click into a text field first", "Write with Chat fills in the field you're typing in.", in: window)
                 return
             }
@@ -33,15 +36,21 @@ enum WriteWithChat {
                 guard response == .alertFirstButtonReturn else { return }
                 let request = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !request.isEmpty else { return }
-                Task { await write(request, label: label, current: current, in: tab) }
+                Task {
+                    guard tab.webView === source, source.url == url, source.window === window else { return }
+                    await write(request, label: label, current: current, token: token, in: tab)
+                }
             }
             if let window { ask.beginSheetModal(for: window, completionHandler: respond) } else { respond(ask.runModal()) }
         }
     }
 
-    private static func write(_ request: String, label: String, current: String, in tab: Tab) async {
+    private static func write(_ request: String, label: String, current: String, token: String, in tab: Tab) async {
+        let source = tab.webView
+        let url = source.url
         var prompt = ""
         if let page = await ChatSession.pageContext(of: tab, limit: 60_000) { prompt += page.prompt + "\n\n" }
+        guard tab.webView === source, source.url == url else { return }
         if !label.isEmpty { prompt += "The field is labeled: \(label)\n" }
         if !current.isEmpty { prompt += "It currently says:\n<current>\n\(current)\n</current>\n" }
         prompt += "Write the field's text. Request: \(request)"
@@ -55,8 +64,11 @@ enum WriteWithChat {
             return
         }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        _ = try? await tab.webView.evaluateJavaScript(PageScripts.insertIntoField(clean), contentWorld: .defaultClient)
+        guard !clean.isEmpty, tab.webView === source, source.url == url, let window = source.window else { return }
+        let inserted = try? await source.evaluateJavaScript(PageScripts.insertIntoField(clean, token: token), contentWorld: .defaultClient)
+        if inserted as? Bool != true {
+            alert("The original field changed", "Your draft:\n\n\(clean)", in: window)
+        }
     }
 
     private static func alert(_ title: String, _ text: String, in window: NSWindow?) {

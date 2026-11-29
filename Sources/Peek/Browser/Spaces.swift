@@ -12,6 +12,7 @@ struct Space: Codable, Equatable {
     var name: String
     var tabs: [SavedTab]
     var active: Int?
+    var splitPairs: [[Int]]?
 
     static func == (a: Space, b: Space) -> Bool { a.id == b.id }
 }
@@ -24,7 +25,9 @@ enum Spaces {
         get {
             if let data = UserDefaults.standard.data(forKey: key),
                let list = try? JSONDecoder().decode([Space].self, from: data), !list.isEmpty { return list }
-            return [Space(id: UUID(), name: "Personal", tabs: [], active: nil)]
+            let initial = [Space(id: UUID(), name: "Personal", tabs: [], active: nil)]
+            if let data = try? JSONEncoder().encode(initial) { UserDefaults.standard.set(data, forKey: key) }
+            return initial
         }
         set {
             guard let data = try? JSONEncoder().encode(newValue) else { return }
@@ -51,32 +54,27 @@ extension BrowserWindowController {
 
     /// Saves this window's unpinned tabs into its Space, then shows `id`'s tabs (they load when opened).
     func switchSpace(to id: UUID) {
-        guard !isPrivateWindow, let target = Spaces.space(id), target.id != currentSpace?.id else { return }
+        guard !isPrivateWindow, let target = Spaces.all.first(where: { $0.id == id }), target.id != currentSpace?.id else { return }
         // Remember what was open here.
         if var leaving = currentSpace {
-            let unpinned = tabs.filter { !$0.isPinned }
-            leaving.tabs = unpinned.compactMap { t in
-                if t.isBlank { return SavedTab(url: "", title: nil, pinned: false, pinID: nil) }
-                return t.url.map { SavedTab(url: $0.absoluteString, title: t.title, pinned: false, pinID: nil) }
+            let snapshot = saved
+            let unpinned = snapshot.tabs.indices.filter { !snapshot.tabs[$0].pinned }
+            let index = Dictionary(uniqueKeysWithValues: unpinned.enumerated().map { ($0.element, $0.offset) })
+            leaving.tabs = unpinned.map { snapshot.tabs[$0] }
+            leaving.active = index[snapshot.active]
+            leaving.splitPairs = snapshot.splitPairs?.compactMap { pair in
+                guard let left = index[pair[0]], let right = index[pair[1]] else { return nil }
+                return [left, right]
             }
-            leaving.active = activeTab.flatMap { unpinned.firstIndex(of: $0) }
             Spaces.update(leaving)
         }
         let old = tabs.filter { !$0.isPinned }
         space = target.id
         // Open the arriving tabs first, so the window never runs out of tabs (which would close it).
-        var arriving: [Tab] = []
-        for saved in target.tabs {
-            if saved.url.isEmpty {
-                arriving.append(openTab(url: nil, activate: false))
-            } else if let url = URL(string: saved.url) {
-                let tab = openTab(url: nil, activate: false)
-                tab.restore(url: url, title: saved.title)
-                arriving.append(tab)
-            }
-        }
-        if arriving.isEmpty { arriving.append(openTab(url: nil, activate: false)) }
-        let focus = target.active.flatMap { arriving.indices.contains($0) ? arriving[$0] : nil } ?? arriving[0]
+        let arriving = restoreSpaceTabs(target)
+        let focus = target.active.flatMap { arriving[$0] }
+            ?? arriving.min(by: { $0.key < $1.key })?.value
+            ?? openTab(url: nil, activate: false)
         select(focus)
         for tab in old { closeTab(tab, fromPinSync: true) }
         strip.reload()
@@ -102,7 +100,7 @@ extension BrowserWindowController {
     /// Deletes this window's Space; its tabs move to the next Space.
     func deleteCurrentSpace() {
         let list = Spaces.all
-        guard list.count > 1, let current = currentSpace,
+        guard !isPrivateWindow, list.count > 1, let current = currentSpace,
               let next = list.first(where: { $0.id != current.id }) else { return }
         let a = NSAlert()
         a.messageText = "Delete the Space “\(current.name)”?"
@@ -110,25 +108,29 @@ extension BrowserWindowController {
         a.addButton(withTitle: "Delete Space")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        // Keep the open tabs: fold them into the next Space's saved tabs, and show that Space.
-        var merged = next
-        merged.tabs = tabs.filter { !$0.isPinned }.compactMap { t in
-            t.url.map { SavedTab(url: t.isBlank ? "" : $0.absoluteString, title: t.title, pinned: false, pinID: nil) }
-        } + next.tabs
-        Spaces.all = list.filter { $0.id != current.id }.map { $0.id == merged.id ? merged : $0 }
-        space = nil
-        let old = tabs.filter { !$0.isPinned }
-        space = merged.id
-        var arriving: [Tab] = []
-        for saved in merged.tabs {
-            let tab = openTab(url: nil, activate: false)
-            if let url = URL(string: saved.url), !saved.url.isEmpty { tab.restore(url: url, title: saved.title) }
-            arriving.append(tab)
-        }
-        if let first = arriving.first { select(first) }
-        for tab in old { closeTab(tab, fromPinSync: true) }
+        // Leave the existing pages live, including new tabs and split pairs.
+        space = next.id
+        restoreSpaceTabs(next)
+        Spaces.all = list.filter { $0.id != current.id }
+        strip.reload()
         strip.refreshSpace()
         AppDelegate.shared.saveSession()
+    }
+
+    @discardableResult
+    private func restoreSpaceTabs(_ space: Space) -> [Int: Tab] {
+        var restored: [Int: Tab] = [:]
+        var previous = tabs.last
+        for (index, saved) in space.tabs.enumerated() {
+            let url = URL(string: saved.url)
+            guard saved.url.isEmpty || url != nil else { continue }
+            let tab = openTab(url: nil, activate: false, after: previous)
+            if !saved.url.isEmpty, let url { tab.restore(url: url, title: saved.title) }
+            restored[index] = tab
+            previous = tab
+        }
+        restoreSplitPairs(space.splitPairs ?? [], tabs: restored)
+        return restored
     }
 
     private func askName(title: String, message: String, value: String) -> String? {

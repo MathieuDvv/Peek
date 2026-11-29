@@ -123,7 +123,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let commands = Self.commands(for: controller)
         if q.isEmpty {
             // Nothing typed: the open tabs, most recent first, then a few handy commands.
-            let tabs = AppDelegate.shared.windows.flatMap(\.tabs)
+            let tabs = AppDelegate.shared.tabsForSuggestions(from: controller.activeTab)
                 .filter { $0 !== controller.activeTab && ($0.isWebPage || $0.isAsleep) }
                 .sorted { $0.lastActive > $1.lastActive }
             for tab in tabs.prefix(5) {
@@ -256,7 +256,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             Command(title: "Clean Up Unpinned Tabs", icon: .close, shortcut: "⇧⌘K", run: send(#selector(AppDelegate.cleanUpTabs(_:)))),
             Command(title: "Reopen Closed Tab", icon: .reload, shortcut: "⇧⌘T", run: send(#selector(AppDelegate.reopenClosedTab(_:)))),
             Command(title: "Put Background Tabs to Sleep", icon: .stop, shortcut: nil, run: { [weak controller] in
-                controller?.sleepIdleTabs(olderThan: 0, includingPinned: false, force: false)
+                controller?.sleepIdleTabs(olderThan: 0)
             }),
             Command(title: "Print", icon: .download, shortcut: "⌘P", run: send(#selector(AppDelegate.printPage(_:)))),
             Command(title: "Export as PDF", icon: .download, shortcut: nil, run: send(#selector(AppDelegate.exportPDF(_:)))),

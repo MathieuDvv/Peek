@@ -13,6 +13,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     private weak var webView: WKWebView?
     var onClose: (() -> Void)?
     private var countTask: Task<Void, Never>?
+    private var searchID = 0
 
     init() {
         super.init(frame: .zero)
@@ -98,6 +99,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     @objc func findPrevious() { search(backwards: true, fromStart: false) }
 
     @objc func close() {
+        searchID += 1
         countTask?.cancel()
         // Clear the highlight by searching for nothing.
         webView?.evaluateJavaScript("getSelection().removeAllRanges()", completionHandler: nil)
@@ -106,15 +108,18 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     private func search(backwards: Bool, fromStart: Bool) {
         guard let webView else { return }
+        searchID += 1
+        let id = searchID
+        countTask?.cancel()
         let q = field.stringValue
-        guard !q.isEmpty else { count.stringValue = ""; return }
         if fromStart { webView.evaluateJavaScript("getSelection().removeAllRanges()", completionHandler: nil) }
+        guard !q.isEmpty else { count.stringValue = ""; return }
         let config = WKFindConfiguration()
         config.backwards = backwards
         config.caseSensitive = false
         config.wraps = true
         webView.find(q, configuration: config) { [weak self] result in
-            guard let self else { return }
+            guard let self, self.searchID == id else { return }
             if !result.matchFound { self.count.stringValue = "Not found"; return }
             self.updateCount(q)
         }

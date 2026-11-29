@@ -14,6 +14,11 @@ final class SettingsView: NSView {
     private var modelError: String?
     private var didRequestModels = false
     private let cleanPopup = NSPopUpButton()
+    private let sleepPopup = NSPopUpButton()
+    private let littlePeekSwitch = NSSwitch()
+    private let quickPeekPopup = NSPopUpButton()
+    private let quickPeekStatus = NSTextField(wrappingLabelWithString: "")
+    private let summarizeSwitch = NSSwitch()
     private let searchPopup = NSPopUpButton()
     private let themeControl = NSSegmentedControl(labels: ["System", "Light", "Dark"], trackingMode: .selectOne,
                                                   target: nil, action: nil)
@@ -26,6 +31,12 @@ final class SettingsView: NSView {
     private let updateButton = NSButton(title: "Update Now", target: nil, action: nil)
     private let allowlistLabel = NSTextField(labelWithString: "")
     private let clearAllowlist = NSButton(title: "Reset", target: nil, action: nil)
+    private let permissionStatus = NSTextField(labelWithString: "")
+    private let resetPermissions = NSButton(title: "Reset…", target: nil, action: nil)
+    private var websiteData: WebsiteDataWindow?
+
+    private let sleepOptions = [("Never", 0), ("After 5 minutes", 5), ("After 15 minutes", 15),
+                                ("After 30 minutes", 30), ("After 1 hour", 60)]
 
     private let cleanOptions: [(String, Int)] = [("Never", 0), ("After 1 hour", 1), ("After 6 hours", 6),
                                                  ("After 12 hours", 12), ("After 1 day", 24), ("After 1 week", 168)]
@@ -63,6 +74,7 @@ final class SettingsView: NSView {
         refreshChatGPT()
         if !didRequestModels { loadModels() }
         refreshBlocker()
+        refreshControls()
     }
 
     private func build() {
@@ -133,10 +145,14 @@ final class SettingsView: NSView {
         webSearchSwitch.target = self
         webSearchSwitch.action = #selector(webSearchChanged)
         webSearchSwitch.setAccessibilityLabel("Search the web when answering")
+        summarizeSwitch.target = self
+        summarizeSwitch.action = #selector(summarizeChanged)
+        summarizeSwitch.setAccessibilityLabel("Summarize pages automatically")
         let ai = Self.group([Self.row(leading: account, trailing: chatgptButton),
                              Self.row(leading: modelText, trailing: modelControls),
-                             Self.row("Search the web when answering", webSearchSwitch)])
-        let aiNote = Self.note("Ask and Chat run on your ChatGPT plan. To cap how much Peek can use, open ChatGPT ▸ Settings ▸ Usage.")
+                             Self.row("Search the web when answering", webSearchSwitch),
+                             Self.row("Summarize pages automatically", summarizeSwitch)])
+        let aiNote = Self.note("Ask and Chat run on your ChatGPT plan. Auto-summary sends page text when the Chat panel is open.")
 
         // Browsing
         searchPopup.addItems(withTitles: searchOptions.map(\.0))
@@ -147,6 +163,23 @@ final class SettingsView: NSView {
         cleanPopup.selectItem(at: cleanOptions.firstIndex { $0.1 == Prefs.autoCleanHours } ?? 3)
         cleanPopup.target = self
         cleanPopup.action = #selector(cleanChanged)
+        sleepPopup.addItems(withTitles: sleepOptions.map(\.0))
+        sleepPopup.target = self
+        sleepPopup.action = #selector(sleepChanged)
+        sleepPopup.setAccessibilityLabel("Put inactive tabs to sleep")
+        littlePeekSwitch.target = self
+        littlePeekSwitch.action = #selector(littlePeekChanged)
+        littlePeekSwitch.setAccessibilityLabel("Open external links in Little Peek")
+        quickPeekPopup.addItems(withTitles: QuickPeek.shortcuts.map(\.title))
+        quickPeekPopup.target = self
+        quickPeekPopup.action = #selector(quickPeekChanged)
+        quickPeekPopup.setAccessibilityLabel("Quick Peek shortcut")
+        quickPeekStatus.font = .systemFont(ofSize: 11.5)
+        quickPeekStatus.textColor = .secondaryLabelColor
+        let quickPeekText = NSStackView(views: [NSTextField(labelWithString: "Quick Peek shortcut"), quickPeekStatus])
+        quickPeekText.orientation = .vertical
+        quickPeekText.alignment = .leading
+        quickPeekText.spacing = 2
         themeControl.selectedSegment = themeValues.firstIndex(of: Prefs.theme) ?? 0
         themeControl.target = self
         themeControl.action = #selector(themeChanged)
@@ -163,11 +196,15 @@ final class SettingsView: NSView {
         defaultText.alignment = .leading
         defaultText.spacing = 2
         let appearance = Self.group([Self.row("Appearance", themeControl),
-                                     Self.row(leading: defaultText, trailing: defaultButton)])
+                                     Self.row(leading: defaultText, trailing: defaultButton),
+                                     Self.row("Open external links in Little Peek", littlePeekSwitch),
+                                     Self.row(leading: quickPeekText, trailing: quickPeekPopup)])
         NotificationCenter.default.addObserver(self, selector: #selector(refreshDefaultBrowser),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
-        let browsing = Self.group([Self.row("Search engine", searchPopup), Self.row("Close unpinned tabs", cleanPopup)])
-        let browsingNote = Self.note("Unpinned tabs you haven't looked at for this long are closed automatically. Pinned tabs always stay.")
+        let browsing = Self.group([Self.row("Search engine", searchPopup),
+                                   Self.row("Put inactive tabs to sleep", sleepPopup),
+                                   Self.row("Close unpinned tabs", cleanPopup)])
+        let browsingNote = Self.note("Sleeping tabs reload when selected and restore their scroll position. Their back and forward history is cleared.")
 
         // Privacy
         blockerSwitch.state = Prefs.blockerEnabled ? .on : .off
@@ -189,10 +226,23 @@ final class SettingsView: NSView {
         filtersText.orientation = .vertical
         filtersText.alignment = .leading
         filtersText.spacing = 2
+        resetPermissions.target = self
+        resetPermissions.action = #selector(resetSitePermissions)
+        resetPermissions.bezelStyle = .push
+        permissionStatus.font = .systemFont(ofSize: 12)
+        permissionStatus.textColor = .secondaryLabelColor
+        let permissionsText = NSStackView(views: [NSTextField(labelWithString: "Camera and microphone"), permissionStatus])
+        permissionsText.orientation = .vertical
+        permissionsText.alignment = .leading
+        permissionsText.spacing = 2
+        let manageData = NSButton(title: "Manage…", target: self, action: #selector(manageWebsiteData))
+        manageData.bezelStyle = .push
         let privacy = Self.group([
             Self.row("Block ads and trackers", blockerSwitch),
             Self.row(leading: filtersText, trailing: updateButton),
             Self.row(leading: allowlistLabel, trailing: clearAllowlist),
+            Self.row(leading: permissionsText, trailing: resetPermissions),
+            Self.row("Website data", manageData),
         ])
         let privacyNote = Self.note("Uses uBlock Origin's lists: uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list. Turn the blocker off for one site with the shield in the toolbar.")
 
@@ -223,6 +273,57 @@ final class SettingsView: NSView {
         for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         refreshChatGPT()
         refreshBlocker()
+        refreshControls()
+    }
+
+    private func refreshControls() {
+        sleepPopup.selectItem(at: sleepOptions.firstIndex { $0.1 == Prefs.sleepMinutes } ?? 2)
+        littlePeekSwitch.state = Prefs.littlePeek ? .on : .off
+        summarizeSwitch.state = Prefs.summarizeOnOpen ? .on : .off
+        quickPeekPopup.selectItem(at: QuickPeek.shortcuts.firstIndex { $0.id == Prefs.quickPeekShortcut } ?? 0)
+        quickPeekStatus.stringValue = QuickPeek.shared.registrationFailed ? "This shortcut is unavailable. Choose another." : ""
+        quickPeekStatus.isHidden = quickPeekStatus.stringValue.isEmpty
+        let count = SitePermissions.siteCount
+        permissionStatus.stringValue = count == 0 ? "No saved answers" : "Saved answers for \(count) \(count == 1 ? "site" : "sites")"
+        resetPermissions.isEnabled = count > 0
+    }
+
+    @objc private func sleepChanged() {
+        guard sleepOptions.indices.contains(sleepPopup.indexOfSelectedItem) else { return }
+        Prefs.sleepMinutes = sleepOptions[sleepPopup.indexOfSelectedItem].1
+    }
+
+    @objc private func littlePeekChanged() { Prefs.littlePeek = littlePeekSwitch.state == .on }
+    @objc private func summarizeChanged() { Prefs.summarizeOnOpen = summarizeSwitch.state == .on }
+
+    @objc private func quickPeekChanged() {
+        guard QuickPeek.shortcuts.indices.contains(quickPeekPopup.indexOfSelectedItem) else { return }
+        Prefs.quickPeekShortcut = QuickPeek.shortcuts[quickPeekPopup.indexOfSelectedItem].id
+        QuickPeek.shared.registerHotKey()
+        refreshControls()
+    }
+
+    @objc private func resetSitePermissions() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Reset camera and microphone answers?"
+        alert.informativeText = "Sites will ask again the next time they request access."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Reset").hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            Task { @MainActor in
+                guard response == .alertSecondButtonReturn else { return }
+                SitePermissions.reset()
+                self?.refreshControls()
+            }
+        }
+    }
+
+    @objc private func manageWebsiteData() {
+        guard let window, websiteData == nil else { return }
+        let manager = WebsiteDataWindow()
+        websiteData = manager
+        manager.present(in: window) { [weak self] in self?.websiteData = nil }
     }
 
     private static func header(_ text: String) -> NSView {

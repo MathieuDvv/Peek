@@ -138,7 +138,7 @@ enum Suggestions {
             let usage = visits[History.key(b.url)].map { frecency($0, now: now) } ?? 0
             offer(Page(url: b.url, title: b.title, source: .bookmark, score: text + usage + 25))
         }
-        for tab in AppDelegate.shared.windows.flatMap(\.tabs) where tab !== current && tab.isWebPage {
+        for tab in AppDelegate.shared.tabsForSuggestions(from: current) where tab !== current && tab.isWebPage {
             guard let url = tab.webView.url, WebSearch.result(at: url) == nil,
                   let text = match(tokens, q: q, lowerTitle: tab.title.lowercased(), address: trimmed(url).lowercased()) else { continue }
             let usage = visits[History.key(url)].map { frecency($0, now: now) } ?? 0

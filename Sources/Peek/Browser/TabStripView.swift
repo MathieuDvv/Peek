@@ -759,5 +759,5 @@ final class TabItemView: NSView {
         tab.toggleMute()
         refresh()
     }
-    @objc private func sleepTab() { tab.sleep(force: true) }
+    @objc private func sleepTab() { tab.sleep() }
 }

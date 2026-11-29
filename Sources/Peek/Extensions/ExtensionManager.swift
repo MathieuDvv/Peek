@@ -234,7 +234,7 @@ final class ExtensionManager: NSObject {
 extension ExtensionManager: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController,
                                 openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
-        let all = AppDelegate.shared.windows
+        let all = AppDelegate.shared.windows.filter { !$0.isPrivateWindow }
         guard let key = AppDelegate.shared.current, let i = all.firstIndex(of: key) else { return all }
         var ordered = all
         ordered.remove(at: i)
@@ -243,14 +243,17 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
 
     func webExtensionController(_ controller: WKWebExtensionController,
                                 focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
-        AppDelegate.shared.current
+        let app = AppDelegate.shared
+        return app.current.flatMap { $0.isPrivateWindow ? nil : $0 }
+            ?? app.windows.last(where: { !$0.isPrivateWindow })
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
-        let w = (configuration.window as? BrowserWindowController) ?? AppDelegate.shared.current
-        guard let w else { completionHandler(nil, nil); return }
+        let w = (configuration.window as? BrowserWindowController)
+            ?? webExtensionController(controller, focusedWindowFor: extensionContext) as? BrowserWindowController
+        guard let w, !w.isPrivateWindow else { completionHandler(nil, nil); return }
         let tab = w.openTab(url: configuration.url, activate: configuration.shouldBeActive)
         if configuration.shouldBePinned { w.togglePin(tab) }
         completionHandler(tab, nil)

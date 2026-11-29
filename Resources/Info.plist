@@ -22,6 +22,10 @@
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Peek requests camera access when you allow a website to use your camera.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Peek requests microphone access when you allow a website to use your microphone.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>CFBundleURLTypes</key>

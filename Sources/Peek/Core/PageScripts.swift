@@ -170,7 +170,8 @@ enum PageScripts {
     (() => {
       const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea')];
       const dirty = fields.some(f => f.value && f.value !== f.defaultValue)
-        || [...document.querySelectorAll('[contenteditable=""], [contenteditable="true"]')].some(e => e.innerText.trim().length > 0 && e === document.activeElement);
+        || [...document.querySelectorAll('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')]
+             .some(e => e.innerText.trim().length > 0);
       return { y: window.scrollY, dirty };
     })()
     """
@@ -259,24 +260,35 @@ enum PageScripts {
       if (!e) return null;
       const editable = e.isContentEditable || e.tagName === 'TEXTAREA'
         || (e.tagName === 'INPUT' && /^(text|search|email|url|)$/i.test(e.type || ''));
-      if (!editable) return null;
+      if (!editable || e.disabled || e.readOnly) return null;
+      const token = crypto.randomUUID?.() || String(Math.random());
+      const value = e.isContentEditable ? e.innerText : e.value;
+      globalThis.peekWritingField = { element: e, token, value };
       const label = (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name || '';
-      return { label: label.trim().slice(0, 200), text: (e.isContentEditable ? e.innerText : e.value).slice(0, 4000) };
+      return { token, label: label.trim().slice(0, 200), text: value.slice(0, 4000) };
     })()
     """
 
     /// Replaces the focused field's text, so the page sees it as typed (input events fire).
-    static func insertIntoField(_ text: String) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
+    static func insertIntoField(_ text: String, token: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [text, token])) ?? Data("[]".utf8)
         let arg = String(decoding: data, as: UTF8.self)
         return """
         (() => {
           const e = document.activeElement;
-          const value = \(arg)[0];
-          if (!e) return false;
+          const [value, token] = \(arg);
+          const target = globalThis.peekWritingField;
+          if (!target || target.token !== token || target.element !== e || !e.isConnected
+              || e.disabled || e.readOnly || (e.tagName === 'INPUT' && !/^(text|search|email|url)$/i.test(e.type))
+              || (e.isContentEditable ? e.innerText : e.value) !== target.value) return false;
+          delete globalThis.peekWritingField;
           e.focus();
           if (e.isContentEditable) {
-            document.execCommand('selectAll', false, null);
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
             return document.execCommand('insertText', false, value);
           }
           const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;

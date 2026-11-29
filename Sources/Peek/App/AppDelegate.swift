@@ -24,6 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? windows.last
     }
 
+    func tabsForSuggestions(from tab: Tab?) -> [Tab] {
+        if let tab, tab.isPrivate { return tab.window?.tabs ?? [] }
+        return windows.filter { !$0.isPrivateWindow }.flatMap(\.tabs)
+    }
+
     private var sessionURL: URL { Prefs.supportDirectory.appendingPathComponent("session.json") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -149,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self, let event = source?.data else { return }
                 let critical = event.contains(.critical)
                 for w in self.windows {
-                    w.sleepIdleTabs(olderThan: critical ? 0 : 120, includingPinned: critical, force: critical)
+                    w.sleepIdleTabs(olderThan: critical ? 0 : 120, includingPinned: critical)
                 }
                 URLCache.shared.removeAllCachedResponses()
                 Tab.trimFaviconCache()
@@ -179,7 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func windowClosed(_ w: BrowserWindowController) {
+        let wasPrimary = windows.first(where: { !$0.isPrivateWindow }) === w
         windows.removeAll { $0 === w }
+        if wasPrimary && !terminating { windows.first(where: { !$0.isPrivateWindow })?.syncPinnedTabs() }
         if !terminating { saveSession() }
     }
 
