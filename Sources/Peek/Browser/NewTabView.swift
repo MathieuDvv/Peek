@@ -1,33 +1,39 @@
 import AppKit
+import QuartzCore
 
 extension NSImage {
+    /// The grid sphere (white lines fading toward the bottom) as a template, so it takes any tint.
     static let peekMark: NSImage? = Bundle.main.url(forResource: "PeekMark", withExtension: "svg")
         .flatMap { NSImage(contentsOf: $0) }
-
-    static let newTabMark: NSImage? = {
-        guard let mark = peekMark else { return nil }
-        let icon = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { destination in
-            let crop = NSRect(x: 196, y: 228, width: 632, height: 632)
-            mark.draw(in: destination, from: crop, operation: .sourceOver, fraction: 1)
-            return true
+        .map { image in
+            image.isTemplate = true
+            image.accessibilityDescription = "Peek"
+            return image
         }
-        icon.isTemplate = true
-        icon.accessibilityDescription = "Peek"
-        return icon
-    }()
+
+    /// The tab-size sphere: fewer, heavier lines that stay legible at 16pt.
+    static let newTabMark: NSImage? = Bundle.main.url(forResource: "PeekGlyph", withExtension: "svg")
+        .flatMap { NSImage(contentsOf: $0) }
+        .map { image in
+            image.size = NSSize(width: 16, height: 16)
+            image.isTemplate = true
+            image.accessibilityDescription = "New Tab"
+            return image
+        }
 }
 
-/// The new tab page with bookmarks, the Peek mark, and the "Ask anything" box.
-/// The box works like the address bar; questions, or picking Chat, open a full-tab answer page.
+/// The new tab page: bookmarks along the top, the Peek sphere, and a bare caret in the middle of a
+/// vignetted page (black edges in dark mode, white in light). Typing searches, opens or asks Chat.
 final class NewTabView: NSView {
     private weak var controller: BrowserWindowController?
     private weak var tab: Tab?
     let composer = OmniboxView()
     private let bookmarkBar = NSScrollView()
     private let bookmarks = NSStackView()
+    private let logo = NSImageView()
+    private let vignette = VignetteView()
     private var attached: Tab?
-    private let addChip = ChipView(title: "Add tabs", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil))
-    private var placeholder: String { attached == nil ? "Search, enter an address, or ask anything…" : "Ask about this page…" }
+    private let addChip = ChipView(title: "Add tabs", image: HugeIcon.add.image(size: 14))
 
     init(controller: BrowserWindowController, tab: Tab) {
         self.controller = controller
@@ -41,32 +47,37 @@ final class NewTabView: NSView {
         bookmarkBar.autohidesScrollers = true
         bookmarkBar.scrollerStyle = .overlay
         bookmarkBar.documentView = bookmarks
+        bookmarkBar.setAccessibilityLabel("Bookmarks")
         composer.chips.addArrangedSubview(addChip)
         addChip.onClick = { [weak self] in self?.showTabMenu() }
+        addChip.setAccessibilityLabel("Add an open tab to the question")
         composer.onAction = { [weak self] action in self?.run(action) }
 
-        let logo = NSImageView()
         logo.image = .peekMark
         logo.imageScaling = .scaleProportionallyUpOrDown
         logo.setAccessibilityLabel("Peek")
 
-        for v in [bookmarkBar, logo, composer] as [NSView] {
+        for v in [vignette, bookmarkBar, logo, composer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
         NSLayoutConstraint.activate([
+            vignette.topAnchor.constraint(equalTo: topAnchor), vignette.bottomAnchor.constraint(equalTo: bottomAnchor),
+            vignette.leadingAnchor.constraint(equalTo: leadingAnchor), vignette.trailingAnchor.constraint(equalTo: trailingAnchor),
             bookmarkBar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             bookmarkBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             bookmarkBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             bookmarkBar.heightAnchor.constraint(equalToConstant: 28),
             composer.centerXAnchor.constraint(equalTo: centerXAnchor),
-            composer.topAnchor.constraint(equalTo: centerYAnchor, constant: -60),
+            // The field's middle sits at the page's middle.
+            composer.topAnchor.constraint(equalTo: centerYAnchor, constant: -20),
+            composer.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -16),
             composer.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.8).withPriority(.preferred),
-            composer.widthAnchor.constraint(lessThanOrEqualToConstant: 650),
+            composer.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
             logo.centerXAnchor.constraint(equalTo: centerXAnchor),
-            // The icon canvas has transparent padding around the mark.
-            logo.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 7),
-            logo.widthAnchor.constraint(equalToConstant: 128),
+            // The SVG canvas has padding around the sphere.
+            logo.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 4),
+            logo.widthAnchor.constraint(equalToConstant: 150),
             logo.heightAnchor.constraint(equalTo: logo.widthAnchor),
         ])
         updateColors()
@@ -78,7 +89,10 @@ final class NewTabView: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             layer?.backgroundColor = Chrome.page.cgColor
+            vignette.needsDisplay = true
+            logo.contentTintColor = NSColor.labelColor.withAlphaComponent(dark ? 0.9 : 0.85)
         }
     }
 
@@ -88,10 +102,11 @@ final class NewTabView: NSView {
     func refresh() {
         attached = nil
         composer.clear()
-        composer.field.placeholderString = placeholder
-        addChip.update(title: "Add tabs", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil))
+        composer.chipsPinned = false
+        addChip.update(title: "Add tabs", image: HugeIcon.add.image(size: 14))
         addChip.onRemove = nil
         refreshBookmarks()
+        if BrowserMotion.enabled(for: self) { BrowserMotion.popIn(logo, from: 0.94, duration: 0.45) }
     }
 
     @objc private func refreshBookmarks() {
@@ -114,6 +129,9 @@ final class NewTabView: NSView {
     }
 
     func focus() { composer.focus() }
+
+    /// Clicking anywhere on the empty page keeps the caret in the field.
+    override func mouseDown(with event: NSEvent) { composer.focus() }
 
     private func run(_ action: OmniboxView.Action) {
         guard let tab else { return }
@@ -150,11 +168,39 @@ final class NewTabView: NSView {
     @objc private func attach(_ item: NSMenuItem) {
         guard let tab = item.representedObject as? Tab else { return }
         attached = tab
-        addChip.update(title: tab.title, image: tab.favicon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil))
+        addChip.update(title: tab.title, image: tab.favicon ?? HugeIcon.globe.image(size: 14))
         addChip.onRemove = { [weak self] in self?.refresh() }
-        composer.field.placeholderString = placeholder
+        composer.chipsPinned = true
+        composer.field.setAccessibilityLabel("Ask about \(tab.title)")
         composer.focus()
     }
+}
+
+/// The new tab page's background. Dark: a soft charcoal middle sinking to true (OLED) black at the edges.
+/// Light: a near-white middle warming to soft orange. The top fades fully into the edge color so the tab and
+/// toolbar above flow into the page. Drawn in a view of its own, below the page's content.
+final class VignetteView: NSView {
+    override var isOpaque: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // Light mode: a near-white middle warming to a soft orange at the edges (and in the tab above).
+        let center = dark ? NSColor(white: 0.13, alpha: 1) : NSColor(srgbRed: 1, green: 0.985, blue: 0.97, alpha: 1)
+        let edge = Chrome.newTabEdge.usingColorSpace(.sRGB) ?? .white
+        edge.setFill()
+        bounds.fill()
+        // Centered a little above the middle, where the mark and caret are; reaching past the corners.
+        let c = NSPoint(x: bounds.midX, y: bounds.height * 0.45)
+        let radius = hypot(bounds.width * 0.62, bounds.height * 0.7)
+        NSGradient(colorsAndLocations: (center, 0), (center, 0.35), (edge, 1))?
+            .draw(fromCenter: c, radius: 0, toCenter: c, radius: radius, options: [.drawsAfterEndingLocation])
+        let fade = min(140, bounds.height / 3)
+        NSGradient(starting: edge, ending: edge.withAlphaComponent(0))?
+            .draw(in: NSRect(x: 0, y: bounds.height - fade, width: bounds.width, height: fade), angle: -90)
+    }
+
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 }
 
 /// A bookmark with a favicon and a truncated title.
@@ -168,12 +214,12 @@ final class BookmarkButton: NSView {
         wantsLayer = true
         layer?.cornerRadius = 7
         layer?.backgroundColor = NSColor.clear.cgColor
-        let icon = NSImageView(image: NSImage(systemSymbolName: "globe", accessibilityDescription: nil)!)
+        let icon = NSImageView(image: HugeIcon.globe.image(size: 14))
         icon.contentTintColor = .secondaryLabelColor
         if let host = entry.url.host, let img = Tab.cachedFavicon(for: host) { icon.image = img }
         let label = NSTextField(labelWithString: entry.title)
         label.font = .systemFont(ofSize: 12)
-        label.textColor = .labelColor.withAlphaComponent(0.8)
+        label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         let stack = NSStackView(views: [icon, label])
         stack.spacing = 6
@@ -188,6 +234,9 @@ final class BookmarkButton: NSView {
             label.widthAnchor.constraint(lessThanOrEqualToConstant: 130),
         ])
         toolTip = entry.url.absoluteString
+        setAccessibilityElement(true)
+        setAccessibilityRole(.link)
+        setAccessibilityLabel(entry.title)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
@@ -203,6 +252,7 @@ final class BookmarkButton: NSView {
         BrowserMotion.setBackground(NSColor.clear.cgColor, of: self, duration: 0.13)
     }
     override func mouseUp(with event: NSEvent) { onOpen?(entry.url) }
+    override func accessibilityPerformPress() -> Bool { onOpen?(entry.url); return true }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()

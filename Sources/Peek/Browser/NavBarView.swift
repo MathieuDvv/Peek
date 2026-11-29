@@ -18,18 +18,19 @@ final class AddressField: NSTextField {
 final class NavBarView: NSView {
     static let height: CGFloat = 40
 
-    let back = NavBarView.button("chevron.left", "Back (⌘[)")
-    let forward = NavBarView.button("chevron.right", "Forward (⌘])")
-    let reload = NavBarView.button("arrow.clockwise", "Reload (⌘R)")
+    let back = NavBarView.button(.back, "Back (⌘[)")
+    let forward = NavBarView.button(.forward, "Forward (⌘])")
+    let reload = NavBarView.button(.reload, "Reload (⌘R)")
     let address = AddressField()
-    private let resultMode = NSPopUpButton()
+    private let resultMode = ModeSwitch()
     var onResultMode: ((Bool, String) -> Void)?
     private let addressPill = NSView()
-    let shield = NavBarView.button("shield.lefthalf.filled", "Ad and tracker blocker")
-    let pictureInPicture = NavBarView.button("pip.enter", "Enter Picture in Picture")
+    /// 10pt for plain text; 2pt when the engine menu leads, so it sits evenly inside the bar.
+    private var locationLeading: NSLayoutConstraint!
+    let shield = NavBarView.button(.shieldOn, "Ad and tracker blocker")
+    let pictureInPicture = NavBarView.button(.pipEnter, "Enter Picture in Picture")
     let extensions = NSStackView()
-    let unpinnedExtensions = NavBarView.button("puzzlepiece.extension", "Unpinned Extensions")
-    let downloads = DownloadsButton()
+    let unpinnedExtensions = NavBarView.button(.puzzle, "Unpinned Extensions")
     /// Dia's "Chat" pill at the right end of the URL row.
     let chat = HoverButton()
     private var foreground: NSColor = .labelColor
@@ -48,6 +49,7 @@ final class NavBarView: NSView {
         wantsLayer = true
 
         address.placeholderString = "Search or enter address"
+        address.setAccessibilityLabel("Address and search")
         address.font = .systemFont(ofSize: 13)
         address.isBordered = false
         address.drawsBackground = false
@@ -55,14 +57,8 @@ final class NavBarView: NSView {
         address.lineBreakMode = .byTruncatingTail
         address.cell?.isScrollable = true
         address.cell?.wraps = false
-        resultMode.controlSize = .small
-        resultMode.bezelStyle = .recessed
-        resultMode.wantsLayer = true
-        resultMode.layer?.cornerRadius = 7
         resultMode.isHidden = true
-        resultMode.target = self
-        resultMode.action = #selector(changeResultMode)
-        resultMode.setAccessibilityLabel("Result mode")
+        resultMode.onChange = { [weak self] _ in self?.changeResultMode() }
         resultMode.setContentHuggingPriority(.required, for: .horizontal)
         resultMode.setContentCompressionResistancePriority(.required, for: .horizontal)
         let location = NSStackView(views: [resultMode, address])
@@ -79,12 +75,13 @@ final class NavBarView: NSView {
         left.spacing = 4
         unpinnedExtensions.isHidden = true
         pictureInPicture.isHidden = true
-        let right = NSStackView(views: [extensions, unpinnedExtensions, pictureInPicture, downloads, shield, chat])
+        let right = NSStackView(views: [extensions, unpinnedExtensions, pictureInPicture, shield, chat])
         right.spacing = 4
         for v in [left, addressPill, location, right] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        locationLeading = location.leadingAnchor.constraint(equalTo: addressPill.leadingAnchor, constant: 10)
         NSLayoutConstraint.activate([
             left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             left.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -92,7 +89,7 @@ final class NavBarView: NSView {
             addressPill.trailingAnchor.constraint(equalTo: right.leadingAnchor, constant: -6),
             addressPill.centerYAnchor.constraint(equalTo: centerYAnchor),
             addressPill.heightAnchor.constraint(equalToConstant: 28),
-            location.leadingAnchor.constraint(equalTo: addressPill.leadingAnchor, constant: 10),
+            locationLeading,
             location.trailingAnchor.constraint(equalTo: addressPill.trailingAnchor, constant: -10),
             location.centerYAnchor.constraint(equalTo: addressPill.centerYAnchor),
             right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -150,13 +147,12 @@ final class NavBarView: NSView {
         if resultQuery != result?.query || showingChatResult != isChat { resultDraft = nil }
         resultQuery = result?.query
         showingChatResult = isChat
-        resultMode.isHidden = result == nil
+        BrowserMotion.setHidden(result == nil, resultMode, pop: true)
+        // The menu is 4pt shorter than the bar: an equal 2pt inset on the left keeps it concentric.
+        locationLeading.constant = result == nil ? 10 : 2
         if let engine = result?.engineName {
-            if resultMode.itemArray.first?.title != engine {
-                resultMode.removeAllItems()
-                resultMode.addItems(withTitles: [engine, "Chat"])
-            }
-            resultMode.selectItem(at: isChat ? 1 : 0)
+            resultMode.titles = [engine, "Chat"]
+            resultMode.setSelected(isChat ? 1 : 0, animated: !resultMode.isHidden)
         }
         updateAddressPresentation()
     }
@@ -165,10 +161,10 @@ final class NavBarView: NSView {
 
     func clearResultDraft() { resultDraft = nil }
 
-    @objc private func changeResultMode() {
+    private func changeResultMode() {
         let text = addressInput
         resultDraft = nil
-        onResultMode?(resultMode.indexOfSelectedItem == 1, text)
+        onResultMode?(resultMode.selected == 1, text)
     }
 
     private func updateAddressPresentation() {
@@ -192,18 +188,18 @@ final class NavBarView: NSView {
         let text = NSMutableAttributedString(string: domain + "/", attributes: [.foregroundColor: foreground])
         if !title.isEmpty {
             text.append(NSAttributedString(string: "  " + title, attributes: [
-                .foregroundColor: foreground.withAlphaComponent(0.58),
+                .foregroundColor: foreground.withAlphaComponent(0.64),
             ]))
         }
         text.addAttribute(.font, value: NSFont.systemFont(ofSize: 13), range: NSRange(location: 0, length: text.length))
         address.attributedStringValue = text
     }
 
-    static func button(_ symbol: String, _ tip: String) -> HoverButton {
+    static func button(_ icon: HugeIcon, _ tip: String) -> HoverButton {
         let b = HoverButton()
-        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        b.image = icon.image(size: 17, label: tip)
         b.toolTip = tip
+        b.setAccessibilityLabel(tip.components(separatedBy: " (").first)
         b.translatesAutoresizingMaskIntoConstraints = false
         b.widthAnchor.constraint(equalToConstant: 28).isActive = true
         b.heightAnchor.constraint(equalToConstant: 28).isActive = true
@@ -212,30 +208,26 @@ final class NavBarView: NSView {
 
     /// Takes on the page's header color (nil: the neutral card color).
     func apply(color: NSColor?) {
-        foreground = color?.contrastingText ?? .labelColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            BrowserMotion.setBackground(foreground.withAlphaComponent(0.08).cgColor, of: resultMode)
-        }
+        foreground = resolve(color?.contrastingText ?? .labelColor)
+        resultMode.tint = foreground
         address.textColor = foreground
         updateAddressPresentation()
         address.placeholderAttributedString = NSAttributedString(string: "Search or enter address", attributes: [
-            .foregroundColor: foreground.withAlphaComponent(0.45), .font: NSFont.systemFont(ofSize: 13),
+            .foregroundColor: foreground.withAlphaComponent(0.55), .font: NSFont.systemFont(ofSize: 13),
         ])
-        for b in [back, forward, reload] { b.contentTintColor = foreground.withAlphaComponent(0.7) }
-        for case let b as NSButton in extensions.arrangedSubviews { b.contentTintColor = foreground.withAlphaComponent(0.7) }
-        unpinnedExtensions.contentTintColor = foreground.withAlphaComponent(0.7)
-        pictureInPicture.contentTintColor = foreground.withAlphaComponent(0.7)
+        // 0.78 keeps toolbar icons above 4.5:1 against both the light and dark page colors.
+        for b in [back, forward, reload] { b.contentTintColor = foreground.withAlphaComponent(0.78) }
+        for case let b as NSButton in extensions.arrangedSubviews { b.contentTintColor = foreground.withAlphaComponent(0.78) }
+        unpinnedExtensions.contentTintColor = foreground.withAlphaComponent(0.78)
+        pictureInPicture.contentTintColor = foreground.withAlphaComponent(0.78)
         tintShield()
-        chat.image = NSImage(systemSymbolName: "bubble.left.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        chat.image = HugeIcon.chat.image(size: 16, stroke: 1.7)
         chat.contentTintColor = foreground
         chat.attributedTitle = NSAttributedString(string: "\u{2009}Chat", attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: foreground,
         ])
-        chat.baseColor = foreground.withAlphaComponent(0.06)
-        chat.hoverColor = foreground.withAlphaComponent(0.1)
-        downloads.tint = foreground
-        downloads.hoverColor = foreground.withAlphaComponent(0.08)
+        chat.baseColor = foreground.withAlphaComponent(0.08)
+        chat.hoverColor = foreground.withAlphaComponent(0.14)
         for case let b as HoverButton in [back, forward, reload, shield, pictureInPicture, unpinnedExtensions] + extensions.arrangedSubviews {
             b.hoverColor = foreground.withAlphaComponent(0.08)
         }
@@ -252,16 +244,79 @@ final class NavBarView: NSView {
     func setShield(on: Bool, available: Bool) {
         shieldOn = on
         shield.isEnabled = true // stays hoverable; clicking does nothing on pages without a site
-        shield.image = NSImage(systemSymbolName: on ? "shield.lefthalf.filled" : "shield.slash",
-                               accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        shield.image = (on ? HugeIcon.shieldOn : .shieldOff).image(size: 17)
+        shield.setAccessibilityLabel(on ? "Blocker on for this site" : "Blocker off for this site")
         shield.toolTip = on ? "Blocking ads and trackers on this site. Click to turn off for this site."
                             : "Blocker is off for this site. Click to turn on."
         tintShield()
     }
 
     private func tintShield() {
-        shield.contentTintColor = foreground.withAlphaComponent(shieldOn ? 0.85 : 0.4)
+        shield.contentTintColor = foreground.withAlphaComponent(shieldOn ? 0.85 : 0.55)
     }
 
+}
+
+/// The engine/Chat menu shown in the address bar on result pages: a compact rounded button with the
+/// current choice and a chevron. Taller and narrower than a standard pop-up, in the toolbar's own colors.
+final class ModeSwitch: HoverButton {
+    var titles: [String] = [] { didSet { if titles != oldValue { updateTitle() } } }
+    private(set) var selected = 0
+    var onChange: ((Int) -> Void)?
+    var tint: NSColor = .labelColor { didSet { updateTitle() } }
+
+    override init() {
+        super.init()
+        imagePosition = .imageTrailing
+        imageHugsTitle = true
+        cornerRadius = 6 // the address bar's 8pt radius minus the 2pt inset
+        horizontalPadding = 5
+        target = self
+        action = #selector(showMenu)
+        setAccessibilityRole(.popUpButton)
+        setAccessibilityLabel("Show results from")
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 24).isActive = true
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setSelected(_ index: Int, animated: Bool) {
+        guard titles.indices.contains(index) else { return }
+        selected = index
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        let name = titles.indices.contains(selected) ? titles[selected] : ""
+        attributedTitle = NSAttributedString(string: name + "\u{2009}", attributes: [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: tint,
+        ])
+        image = HugeIcon.chevronDown.image(size: 11, stroke: 2)
+        contentTintColor = tint.withAlphaComponent(0.75)
+        baseColor = tint.withAlphaComponent(0.1)
+        hoverColor = tint.withAlphaComponent(0.17)
+        setAccessibilityValue(name)
+        invalidateIntrinsicContentSize()
+    }
+
+    @objc private func showMenu() {
+        let menu = NSMenu()
+        for (i, t) in titles.enumerated() {
+            let item = NSMenuItem(title: t, action: #selector(pick(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = i
+            item.state = i == selected ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + 4 : -4), in: self)
+    }
+
+    @objc private func pick(_ item: NSMenuItem) {
+        guard item.tag != selected else { return }
+        setSelected(item.tag, animated: true)
+        onChange?(item.tag)
+    }
 }

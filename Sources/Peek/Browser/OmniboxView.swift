@@ -1,85 +1,90 @@
 import AppKit
 
-/// The new tab page's box, Dia-style: it behaves like an address bar with suggestions shown inside the card.
-/// The first rows are "query — Google" and "query — Chat"; questions put Chat first, addresses put Open first.
+/// The new tab page's box: no card, no outline, just a caret blinking in the middle of the page.
+/// Text is typed centered; search, Chat and suggestion rows appear in gray underneath, and a round send
+/// button appears beside the text as soon as there is something to send.
+/// Questions put Chat first, addresses put Open first.
 final class OmniboxView: NSView, NSTextFieldDelegate {
     enum Action { case open(URL), search(String), chat(String) }
 
-    let field = NSTextField()
+    let field = CenteredField()
     let chips = NSStackView()
     var onAction: ((Action) -> Void)?
 
-    private let searchIcon = NSImageView()
     private let list = NSStackView()
-    private let actionButton = NSButton()
+    private let send = HoverButton()
     private var rows: [SuggestionRow] = []
     private var selected = 0
     private var suggestTask: Task<Void, Never>?
+    /// Context chips ("Add tabs") stay out of the way until there's text or a page is attached.
+    var showsChips = false { didSet { updateChips() } }
+    private static let fieldHeight: CGFloat = 40
+    private static let sendSize: CGFloat = 34
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 18
-        layer?.borderWidth = 0.5
-        shadow = NSShadow()
-        layer?.shadowOpacity = 1
-        layer?.shadowRadius = 12
-        layer?.shadowOffset = CGSize(width: 0, height: -2)
-
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
-        searchIcon.contentTintColor = .labelColor
-
-        field.placeholderString = "Search, enter an address, or ask anything…"
-        field.font = .systemFont(ofSize: 17)
+        field.font = .systemFont(ofSize: 24, weight: .regular)
+        field.alignment = .center
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.delegate = self
-        field.lineBreakMode = .byTruncatingTail
+        field.placeholderString = ""
+        field.lineBreakMode = .byTruncatingHead
         field.cell?.isScrollable = true
         field.cell?.wraps = false
+        field.setAccessibilityLabel("Search, enter an address, or ask anything")
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         list.orientation = .vertical
-        list.spacing = 0
-        list.alignment = .leading
+        list.spacing = 2
+        list.alignment = .centerX
+        list.setAccessibilityRole(.list)
+        list.setAccessibilityLabel("Suggestions")
 
-        actionButton.isBordered = false
-        actionButton.wantsLayer = true
-        actionButton.layer?.cornerRadius = 15
-        actionButton.target = self
-        actionButton.action = #selector(runSelected)
+        send.image = HugeIcon.arrowUp.image(size: 18, stroke: 2, label: "Go")
+        send.cornerRadius = Self.sendSize / 2
+        send.target = self
+        send.action = #selector(runSelected)
+        send.toolTip = "Go (↩)"
+        send.setAccessibilityLabel("Go")
+        send.isHidden = true
 
         chips.orientation = .horizontal
         chips.spacing = 6
+        chips.isHidden = true
 
-        let top = NSStackView(views: [searchIcon, field])
-        top.spacing = 12
-        let bottom = NSStackView(views: [chips, NSView(), actionButton])
-        bottom.spacing = 6
-        for v in [top, list, bottom] as [NSView] {
+        for v in [field, send, list, chips] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        let side = Self.sendSize + 14
         NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-            top.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
-            top.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            list.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12),
-            list.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            list.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            bottom.topAnchor.constraint(equalTo: list.bottomAnchor, constant: 8),
-            bottom.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            actionButton.heightAnchor.constraint(equalToConstant: 30),
-            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            // Equal insets on both sides keep the text truly centered; the send button sits in the right one.
+            field.topAnchor.constraint(equalTo: topAnchor),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
+            field.heightAnchor.constraint(equalToConstant: Self.fieldHeight),
+            send.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            send.trailingAnchor.constraint(equalTo: trailingAnchor),
+            send.widthAnchor.constraint(equalToConstant: Self.sendSize),
+            send.heightAnchor.constraint(equalToConstant: Self.sendSize),
+            list.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 18),
+            list.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side - 14),
+            list.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(side - 14)),
+            chips.topAnchor.constraint(equalTo: list.bottomAnchor, constant: 14),
+            chips.centerXAnchor.constraint(equalTo: centerXAnchor),
+            chips.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            list.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
         ])
         rebuild(query: "", suggestions: [])
+        updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Lets clicks anywhere on the empty page land in the field, so the caret is never lost.
+    override func mouseDown(with event: NSEvent) { focus() }
 
     func focus() { window?.makeFirstResponder(field) }
 
@@ -93,13 +98,15 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            layer?.backgroundColor = (dark ? NSColor(white: 0.2, alpha: 1) : NSColor.white).cgColor
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.07).cgColor
-            let empty = rows.isEmpty
-            actionButton.layer?.backgroundColor = empty ? NSColor.labelColor.withAlphaComponent(0.06).cgColor
-                                                        : NSColor.labelColor.withAlphaComponent(0.78).cgColor
+            field.textColor = .labelColor
+            send.baseColor = NSColor.labelColor.withAlphaComponent(0.92)
+            send.hoverColor = NSColor.labelColor.withAlphaComponent(0.75)
+            send.contentTintColor = dark ? .black : .white
         }
+    }
+
+    private func updateChips() {
+        BrowserMotion.setHidden(!showsChips, chips)
     }
 
     // MARK: Rows
@@ -129,64 +136,64 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
         return Browser.url(fromInput: q)
     }
 
+    /// Updates the rows in place: rows that stay (Search, Chat, a repeated suggestion) keep their view and
+    /// only change text, so nothing blinks while typing; only genuinely new rows fade in.
     private func rebuild(query q: String, suggestions: [String]) {
-        rows.forEach { $0.removeFromSuperview() }
-        rows.removeAll()
+        var specs: [SuggestionRow.Spec] = []
         if !q.isEmpty {
-            let search = SuggestionRow(icon: "magnifyingglass", title: q, detail: Self.engineName, shortcut: "⇧⌘↩", action: .search(q))
-            let chat = SuggestionRow(icon: "bubble.left", title: q, detail: "Chat", shortcut: "⌃⌘↩", action: .chat(q))
+            let search = SuggestionRow.Spec(id: "search", icon: .search, title: q, detail: Self.engineName,
+                                            shortcut: "⇧⌘↩", action: .search(q))
+            let chat = SuggestionRow.Spec(id: "chat", icon: .chat, title: q, detail: "Chat", shortcut: "⌃⌘↩", action: .chat(q))
             if let url = Self.looksLikeAddress(q) {
-                let host = url.host ?? q
-                rows = [SuggestionRow(icon: "globe", title: host, detail: "Open", shortcut: nil, action: .open(url)), search, chat]
+                specs = [SuggestionRow.Spec(id: "open", icon: .globe, title: url.host ?? q, detail: "Open",
+                                            shortcut: nil, action: .open(url)), search, chat]
             } else if Self.looksLikeQuestion(q) {
-                rows = [chat, search]
+                specs = [chat, search]
             } else {
-                rows = [search, chat]
+                specs = [search, chat]
             }
             for s in suggestions.prefix(4) where s.lowercased() != q.lowercased() {
-                rows.append(SuggestionRow(suggestion: s, typed: q))
+                specs.append(.suggestion(s, typed: q))
             }
         }
-        for (i, row) in rows.enumerated() {
+        var old = Dictionary(rows.map { ($0.identity, $0) }, uniquingKeysWith: { a, _ in a })
+        var next: [SuggestionRow] = []
+        for spec in specs {
+            let row = old.removeValue(forKey: spec.id) ?? SuggestionRow(identity: spec.id)
+            row.apply(spec)
+            next.append(row)
+        }
+        old.values.forEach { $0.removeFromSuperview() }
+        for (i, row) in next.enumerated() {
             row.onHover = { [weak self] in self?.select(i) }
             row.onClick = { [weak self] in self?.select(i); self?.runSelected() }
-            list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+            if row.superview !== list {
+                list.insertArrangedSubview(row, at: i)
+                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+                BrowserMotion.fadeIn(row, offset: -4)
+            } else if list.arrangedSubviews.firstIndex(of: row) != i {
+                list.removeArrangedSubview(row)
+                list.insertArrangedSubview(row, at: i)
+            }
         }
+        rows = next
         list.isHidden = rows.isEmpty
+        BrowserMotion.setHidden(rows.isEmpty, send, pop: true)
+        showsChips = !q.isEmpty || chipsPinned
         select(0)
     }
+
+    /// Keeps the chips visible while a page is attached, even with no text.
+    var chipsPinned = false { didSet { showsChips = showsChips || chipsPinned } }
 
     private func select(_ i: Int) {
         selected = rows.isEmpty ? 0 : max(0, min(i, rows.count - 1))
         for (j, row) in rows.enumerated() { row.isSelected = j == selected }
-        updateActionButton()
-    }
-
-    private func updateActionButton() {
-        let label: String
-        switch rows.indices.contains(selected) ? rows[selected].action : nil {
-        case .open?: label = "Open"
-        case .chat?: label = "Chat"
-        case .search?: label = Self.engineName
-        case nil: label = ""
+        if rows.indices.contains(selected) {
+            let row = rows[selected]
+            send.toolTip = "\(row.verb) (↩)"
+            send.setAccessibilityLabel(row.verb)
         }
-        if label.isEmpty {
-            actionButton.attributedTitle = NSAttributedString()
-            actionButton.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Go")?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-            actionButton.contentTintColor = .tertiaryLabelColor
-        } else {
-            actionButton.image = nil
-            let t = NSMutableAttributedString(string: "  \(label)  ", attributes: [
-                .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white,
-            ])
-            t.append(NSAttributedString(string: "↩  ", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white.withAlphaComponent(0.6),
-            ]))
-            actionButton.attributedTitle = t
-        }
-        updateColors()
     }
 
     @objc private func runSelected() {
@@ -248,60 +255,118 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
     }
 }
 
-/// One row in the omnibox: icon, text, an optional "— Google" detail and a shortcut hint.
+/// The new tab field: when empty, the caret blinks right in the middle.
+final class CenteredField: NSTextField {
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok, let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = .labelColor
+            editor.alignment = .center
+        }
+        return ok
+    }
+}
+
+/// One row under the new tab field: icon, text, an optional "— Google" detail and a shortcut hint.
+/// Rows are gray until selected; the selection fades in.
 final class SuggestionRow: NSView {
-    let action: OmniboxView.Action
+    private(set) var action: OmniboxView.Action
+    private var currentIcon: HugeIcon?
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
-    var isSelected = false { didSet { needsDisplay = true } }
+    var isSelected = false {
+        didSet {
+            guard isSelected != oldValue else { return }
+            updateColors()
+            guard BrowserMotion.enabled(for: self) else { highlight = isSelected ? 1 : 0; return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = BrowserMotion.timing
+                animator().highlight = isSelected ? 1 : 0
+            }
+        }
+    }
+    @objc dynamic var highlight: CGFloat = 0 { didSet { needsDisplay = true } }
+    override static func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        key == "highlight" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    }
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
-
-    init(icon symbol: String, title: String, detail: String, shortcut: String?, action: OmniboxView.Action) {
-        self.action = action
-        super.init(frame: .zero)
-        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor])
-        s.append(NSAttributedString(string: " — \(detail)", attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor]))
-        setUp(symbol: symbol, text: s, shortcut: shortcut, strongIcon: true)
+    private var title = NSAttributedString()
+    /// Identifies the row across rebuilds while typing.
+    let identity: String
+    var verb: String {
+        switch action {
+        case .open: return "Open"
+        case .chat: return "Ask Chat"
+        case .search: return "Search"
+        }
     }
 
-    /// A search suggestion; the part beyond what was typed is bold.
-    init(suggestion: String, typed: String) {
-        action = .search(suggestion)
-        super.init(frame: .zero)
-        let s = NSMutableAttributedString()
-        if suggestion.lowercased().hasPrefix(typed.lowercased()) {
-            s.append(NSAttributedString(string: String(suggestion.prefix(typed.count)), attributes: [.font: NSFont.systemFont(ofSize: 15)]))
-            s.append(NSAttributedString(string: String(suggestion.dropFirst(typed.count)), attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .bold)]))
-        } else {
-            s.append(NSAttributedString(string: suggestion, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .bold)]))
+    struct Spec {
+        var id: String
+        var icon: HugeIcon
+        var text: NSAttributedString
+        var shortcut: String?
+        var action: OmniboxView.Action
+        var label: String
+
+        init(id: String, icon: HugeIcon, title: String, detail: String, shortcut: String?, action: OmniboxView.Action) {
+            let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 14.5)])
+            s.append(NSAttributedString(string: "  —  \(detail)", attributes: [.font: NSFont.systemFont(ofSize: 14.5), .detail: true]))
+            self.init(id: id, icon: icon, text: s, shortcut: shortcut, action: action, label: "\(title), \(detail)")
         }
-        s.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: s.length))
-        setUp(symbol: "magnifyingglass", text: s, shortcut: nil, strongIcon: false)
+
+        init(id: String, icon: HugeIcon, text: NSAttributedString, shortcut: String?, action: OmniboxView.Action, label: String) {
+            self.id = id; self.icon = icon; self.text = text; self.shortcut = shortcut; self.action = action; self.label = label
+        }
+
+        /// A search suggestion; the part beyond what was typed is bold.
+        static func suggestion(_ suggestion: String, typed: String) -> Spec {
+            let s = NSMutableAttributedString()
+            if suggestion.lowercased().hasPrefix(typed.lowercased()) {
+                s.append(NSAttributedString(string: String(suggestion.prefix(typed.count)), attributes: [.font: NSFont.systemFont(ofSize: 14.5)]))
+                s.append(NSAttributedString(string: String(suggestion.dropFirst(typed.count)), attributes: [.font: NSFont.systemFont(ofSize: 14.5, weight: .semibold)]))
+            } else {
+                s.append(NSAttributedString(string: suggestion, attributes: [.font: NSFont.systemFont(ofSize: 14.5, weight: .semibold)]))
+            }
+            return Spec(id: "s:" + suggestion.lowercased(), icon: .search, text: s, shortcut: nil,
+                        action: .search(suggestion), label: "Search for \(suggestion)")
+        }
+    }
+
+    init(identity: String) {
+        self.identity = identity
+        action = .search("")
+        super.init(frame: .zero)
+        setUp()
+    }
+
+    func apply(_ spec: Spec) {
+        action = spec.action
+        if icon.image == nil || currentIcon != spec.icon { icon.image = spec.icon.image(size: 16); currentIcon = spec.icon }
+        title = spec.text
+        shortcutLabel.stringValue = spec.shortcut ?? ""
+        setAccessibilityLabel(spec.label)
+        updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func setUp(symbol: String, text: NSAttributedString, shortcut: String?, strongIcon: Bool) {
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
-        icon.contentTintColor = strongIcon ? .labelColor : .secondaryLabelColor
-        label.attributedStringValue = text
+    private func setUp() {
         label.lineBreakMode = .byTruncatingTail
-        shortcutLabel.stringValue = shortcut ?? ""
-        shortcutLabel.font = .systemFont(ofSize: 13)
-        shortcutLabel.textColor = .tertiaryLabelColor
+        shortcutLabel.font = .systemFont(ofSize: 12)
         for v in [icon, label, shortcutLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 40),
+            heightAnchor.constraint(equalToConstant: 36),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 14),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: shortcutLabel.leadingAnchor, constant: -10),
             shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -310,14 +375,38 @@ final class SuggestionRow: NSView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                        owner: self, userInfo: nil))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
     }
 
+    /// Gray at rest; the selected row reads at full strength.
+    private func updateColors() {
+        let main = resolve(isSelected ? .labelColor : .secondaryLabelColor)
+        // Gray in both modes: the detail stays readable on the light and the dark page.
+        let detail = resolve(.secondaryLabelColor)
+        let t = NSMutableAttributedString(attributedString: title)
+        t.addAttribute(.foregroundColor, value: main, range: NSRange(location: 0, length: t.length))
+        t.enumerateAttribute(.detail, in: NSRange(location: 0, length: t.length)) { value, range, _ in
+            if value != nil { t.addAttribute(.foregroundColor, value: detail, range: range) }
+        }
+        label.attributedStringValue = t
+        icon.contentTintColor = main
+        shortcutLabel.textColor = isSelected ? .secondaryLabelColor : .clear
+    }
+
+    override func viewDidChangeEffectiveAppearance() { updateColors() }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelected else { return }
-        NSColor.labelColor.withAlphaComponent(0.09).setFill()
+        guard highlight > 0 else { return }
+        NSColor.labelColor.withAlphaComponent(0.07 * highlight).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
     }
 
     override func mouseEntered(with event: NSEvent) { onHover?() }
     override func mouseUp(with event: NSEvent) { onClick?() }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+}
+
+private extension NSAttributedString.Key {
+    static let detail = NSAttributedString.Key("PeekSuggestionDetail")
 }

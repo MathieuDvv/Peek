@@ -31,12 +31,12 @@ final class AskPanel: NSView {
 
     private func build() {
 
-        for (button, symbol, tip) in [(newChat, "square.and.pencil", "New chat"), (close, "xmark", "Close (⌘E)"),
-                                      (addPage, "plus", "Add this page")] {
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
-                .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        for (button, icon, tip) in [(newChat, HugeIcon.newChat, "New chat"), (close, .close, "Close (⌘E)"),
+                                    (addPage, .add, "Add this page")] {
+            button.image = icon.image(size: 17, label: tip)
             button.contentTintColor = .secondaryLabelColor
             button.toolTip = tip
+            button.setAccessibilityLabel(tip.components(separatedBy: " (").first)
             button.target = self
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -50,22 +50,23 @@ final class AskPanel: NSView {
         header.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
 
         session.openLink = { [weak self] url in self?.controller?.openTab(url: url) }
-        session.onChange = { [weak self] in self?.empty.isHidden = !(self?.session.isEmpty ?? true) }
+        session.onChange = { [weak self] in
+            guard let self else { return }
+            BrowserMotion.setHidden(!self.session.isEmpty, self.empty)
+        }
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
 
         // Empty state, centered like Dia's.
-        let emptyIcon = NSImageView(image: NSImage(systemSymbolName: "bubble.left.and.text.bubble.right",
-                                                   accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: 30, weight: .light))!)
-        emptyIcon.contentTintColor = .tertiaryLabelColor
+        let emptyIcon = NSImageView(image: HugeIcon.chatQuestion.image(size: 34, stroke: 1.2))
+        emptyIcon.contentTintColor = .secondaryLabelColor
         emptyTitle.stringValue = "Ask about this page"
         emptyTitle.font = .systemFont(ofSize: 15, weight: .semibold)
         emptyTitle.textColor = .secondaryLabelColor
         emptySub.stringValue = "Summaries, explanations, or anything else"
         emptySub.font = .systemFont(ofSize: 13)
-        emptySub.textColor = .tertiaryLabelColor
+        emptySub.textColor = .secondaryLabelColor
         for v in [emptyIcon, emptyTitle, emptySub] { empty.addArrangedSubview(v) }
         empty.orientation = .vertical
         empty.spacing = 6

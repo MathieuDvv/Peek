@@ -19,7 +19,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge '$ICON_OUTPUT/IconInfo.plist'" "$APP/Contents/Info.plist"
-cp "$ICON_OUTPUT/Assets.car" "$ICON_OUTPUT/Peek.icns" "$ICON/Assets/PeekMark.svg" "$APP/Contents/Resources/"
+cp "$ICON_OUTPUT/Assets.car" "$ICON_OUTPUT/Peek.icns" "$ICON/Assets/PeekMark.svg" Resources/PeekGlyph.svg "$APP/Contents/Resources/"
 cp "$BIN" "$APP/Contents/MacOS/Peek"
 strip -x "$APP/Contents/MacOS/Peek"
 

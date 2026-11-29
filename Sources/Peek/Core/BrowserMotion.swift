@@ -43,6 +43,44 @@ enum BrowserMotion {
         animate(layer, keyPath: "transform.translation.x", from: offset, to: 0, duration: 0.23)
     }
 
+    /// Grows a view in from slightly smaller while fading it in (for buttons and chips that appear).
+    static func popIn(_ view: NSView, from scale: CGFloat = 0.85, duration: CFTimeInterval = 0.22) {
+        guard enabled(for: view) else { return }
+        view.wantsLayer = true
+        view.superview?.layoutSubtreeIfNeeded()
+        guard let layer = view.layer else { return }
+        let b = layer.bounds
+        let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.midY, 0),
+                                                            CATransform3DMakeScale(scale, scale, 1)),
+                                        CATransform3DMakeTranslation(b.midX, b.midY, 0))
+        animate(layer, keyPath: "opacity", from: 0, to: 1, duration: duration * 0.8)
+        animate(layer, keyPath: "transform", from: NSValue(caTransform3D: start),
+                to: NSValue(caTransform3D: layer.transform), duration: duration)
+    }
+
+    /// Shows or hides a view with a fade (and a pop when it appears). Hidden views keep their layout
+    /// behavior: the change of `isHidden` happens at the start (show) or the end (hide).
+    static func setHidden(_ hidden: Bool, _ view: NSView, pop: Bool = false) {
+        guard view.isHidden != hidden || (hidden && view.alphaValue < 1) else { return }
+        guard enabled(for: view) else { view.isHidden = hidden; view.alphaValue = 1; return }
+        if hidden {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = timing
+                view.animator().alphaValue = 0
+            } completionHandler: {
+                Task { @MainActor in
+                    // A show may have started meanwhile.
+                    if view.alphaValue == 0 { view.isHidden = true; view.alphaValue = 1 }
+                }
+            }
+        } else {
+            view.alphaValue = 1
+            view.isHidden = false
+            if pop { popIn(view) } else { fadeIn(view) }
+        }
+    }
+
     static func animate(_ layer: CALayer, keyPath: String, from: Any, to: Any, duration: CFTimeInterval) {
         let animation = CABasicAnimation(keyPath: keyPath)
         animation.fromValue = from

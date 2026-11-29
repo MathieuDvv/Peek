@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/Peek.icon/Assets/PeekMark.svg" alt="Peek’s mountain mark" width="112" height="112">
+  <img src="Resources/Peek.icon/Assets/PeekMark.svg" alt="Peek’s grid sphere mark" width="112" height="112">
 </p>
 
 <h1 align="center">Peek</h1>

@@ -20,13 +20,15 @@ final class ChipView: NSView {
         label.font = .systemFont(ofSize: 12.5)
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
-        remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")?
-            .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
+        remove.image = HugeIcon.close.image(size: 11, stroke: 2, label: "Remove")
+        remove.setAccessibilityLabel("Remove")
         remove.isBordered = false
-        remove.contentTintColor = .tertiaryLabelColor
+        remove.contentTintColor = .secondaryLabelColor
         remove.target = self
         remove.action = #selector(removeTapped)
         remove.isHidden = true
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                       owner: self, userInfo: nil))
         let stack = NSStackView(views: [icon, label, remove])
         stack.spacing = 5
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 9, bottom: 0, right: 10)
@@ -57,6 +59,18 @@ final class ChipView: NSView {
 
     override func viewDidChangeEffectiveAppearance() { updateColors() }
     override func mouseUp(with event: NSEvent) { onClick?() }
+    override func mouseEntered(with event: NSEvent) {
+        guard onClick != nil else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            BrowserMotion.setBackground(NSColor.labelColor.withAlphaComponent(0.07).cgColor, of: self, duration: 0.14)
+        }
+    }
+    override func mouseExited(with event: NSEvent) {
+        BrowserMotion.setBackground(NSColor.clear.cgColor, of: self, duration: 0.2)
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return onClick != nil }
     @objc private func removeTapped() { onRemove?() }
 }
 
@@ -81,10 +95,10 @@ final class PageContextCard: NSView {
         host.font = .systemFont(ofSize: 12)
         host.textColor = .secondaryLabelColor
         host.lineBreakMode = .byTruncatingTail
-        remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove page")?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+        remove.image = HugeIcon.close.image(size: 12, stroke: 2, label: "Remove page")
+        remove.setAccessibilityLabel("Remove page")
         remove.isBordered = false
-        remove.contentTintColor = .tertiaryLabelColor
+        remove.contentTintColor = .secondaryLabelColor
         remove.target = self
         remove.action = #selector(removeTapped)
         remove.isHidden = true
@@ -120,7 +134,7 @@ final class PageContextCard: NSView {
     func show(_ tab: Tab) {
         title.stringValue = tab.title
         host.stringValue = (tab.host ?? "").replacingOccurrences(of: "www.", with: "")
-        icon.image = tab.favicon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        icon.image = tab.favicon ?? HugeIcon.globe.image(size: 18)
         icon.contentTintColor = .secondaryLabelColor
     }
 
@@ -133,8 +147,8 @@ final class PageContextCard: NSView {
     }
 
     override func viewDidChangeEffectiveAppearance() { updateColors() }
-    override func mouseEntered(with event: NSEvent) { remove.isHidden = onRemove == nil }
-    override func mouseExited(with event: NSEvent) { remove.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { if onRemove != nil { BrowserMotion.setHidden(false, remove, pop: true) } }
+    override func mouseExited(with event: NSEvent) { BrowserMotion.setHidden(true, remove) }
     @objc private func removeTapped() { onRemove?() }
 }
 
@@ -164,8 +178,7 @@ final class AskComposer: NSView, NSTextFieldDelegate {
         layer?.shadowRadius = large ? 10 : 5
         layer?.shadowOffset = CGSize(width: 0, height: -1)
 
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: large ? 14 : 12, weight: .regular))
+        searchIcon.image = HugeIcon.search.image(size: large ? 17 : 15)
         searchIcon.contentTintColor = .tertiaryLabelColor
         searchIcon.isHidden = !large
 
@@ -181,8 +194,8 @@ final class AskComposer: NSView, NSTextFieldDelegate {
         field.maximumNumberOfLines = 8
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        send.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        send.image = HugeIcon.arrowUp.image(size: 16, stroke: 2, label: "Send")
+        send.setAccessibilityLabel("Send")
         send.isBordered = false
         send.wantsLayer = true
         send.layer?.cornerRadius = 14
@@ -257,7 +270,7 @@ final class AskComposer: NSView, NSTextFieldDelegate {
             // Gray until there is something to send, then solid black (Dia).
             send.layer?.backgroundColor = hasText ? NSColor.labelColor.withAlphaComponent(0.9).cgColor
                                                   : NSColor.labelColor.withAlphaComponent(0.06).cgColor
-            send.contentTintColor = hasText ? (dark ? .black : .white) : .tertiaryLabelColor
+            send.contentTintColor = hasText ? (dark ? .black : .white) : .secondaryLabelColor
         }
     }
 

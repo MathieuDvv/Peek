@@ -18,7 +18,7 @@ final class BrowserPane: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateOverlay() {
-        let wanted: NSView? = tab.answer ?? (tab.isBlank ? newTabPage : nil)
+        let wanted: NSView? = tab.answer ?? tab.settingsPage ?? (tab.isBlank ? newTabPage : nil)
         guard overlay !== wanted else { return }
         overlay?.removeFromSuperview()
         if let wanted {

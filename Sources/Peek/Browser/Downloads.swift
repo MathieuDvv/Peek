@@ -75,75 +75,100 @@ final class Downloads: NSObject, WKDownloadDelegate {
         changed()
     }
 
-    func cancel(_ entry: Item) { entry.download.cancel { _ in } }
+    /// Cancels a download. WebKit doesn't always report cancellation as a failure, so mark it here.
+    func cancel(_ entry: Item) {
+        entry.download.cancel { _ in }
+        entry.state = .failed
+        entry.observer = nil
+        changed()
+    }
     func clearFinished() { items.removeAll { $0.state != .running }; changed() }
 }
 
-/// The downloads button: a down arrow with a progress ring while something is downloading.
+/// The downloads button, always beside the new tab button and the same size. While something downloads,
+/// a thin horizontal bar under the icon fills with the overall progress.
 final class DownloadsButton: NSView {
     private let button = HoverButton()
-    private let ring = CAShapeLayer()
+    private let track = CALayer()
+    private let fill = CALayer()
     private var popover: NSPopover?
     var tint: NSColor = .labelColor { didSet { update() } }
+    private static let barHeight: CGFloat = 2
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        button.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "Downloads")?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        button.image = HugeIcon.download.image(size: 17, label: "Downloads")
         button.toolTip = "Downloads"
+        button.setAccessibilityLabel("Downloads")
         button.target = self
         button.action = #selector(toggle)
-        button.translatesAutoresizingMaskIntoConstraints = false
+        button.autoresizingMask = [.width, .height]
+        button.frame = bounds
         addSubview(button)
-        ring.fillColor = nil
-        ring.lineWidth = 2
-        ring.lineCap = .round
-        ring.strokeEnd = 0
-        layer?.addSublayer(ring)
-        NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),
-            button.leadingAnchor.constraint(equalTo: leadingAnchor), button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            widthAnchor.constraint(equalToConstant: 28), heightAnchor.constraint(equalToConstant: 28),
-        ])
+        for l in [track, fill] {
+            l.cornerRadius = Self.barHeight / 2
+            l.actions = ["position": NSNull(), "bounds": NSNull()]
+            l.isHidden = true
+        }
+        // The bar sits in its own layer above the button so it is never covered by the hover fill.
+        layer?.addSublayer(track)
+        layer?.addSublayer(fill)
         NotificationCenter.default.addObserver(self, selector: #selector(update), name: .downloadsDidChange, object: nil)
         update()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    var hoverColor: NSColor {
+    var hoverColor: NSColor? {
         get { button.hoverColor }
         set { button.hoverColor = newValue }
     }
 
+    private var trackFrame: NSRect {
+        // The full width of the button, along its bottom edge.
+        NSRect(x: 2, y: 1, width: bounds.width - 4, height: Self.barHeight)
+    }
+
     override func layout() {
         super.layout()
-        let r = bounds.insetBy(dx: 5, dy: 5)
-        // Start at 12 o'clock and go clockwise.
-        let path = CGMutablePath()
-        path.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2,
-                    startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
-        ring.path = path
-        ring.frame = bounds
+        button.frame = bounds
+        track.frame = trackFrame
+        setFill(Downloads.shared.overallFraction, animated: false)
+    }
+
+    private func setFill(_ fraction: Double, animated: Bool) {
+        var r = trackFrame
+        r.size.width = max(Self.barHeight, r.width * CGFloat(min(1, max(0, fraction))))
+        let from = fill.presentation()?.bounds ?? fill.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fill.frame = r
+        CATransaction.commit()
+        if animated, BrowserMotion.enabled(for: self), from.width != r.width {
+            BrowserMotion.animate(fill, keyPath: "bounds", from: NSValue(rect: from), to: NSValue(rect: fill.bounds), duration: 0.25)
+            BrowserMotion.animate(fill, keyPath: "position",
+                                  from: NSValue(point: NSPoint(x: r.minX + from.width / 2, y: r.midY)),
+                                  to: NSValue(point: fill.position), duration: 0.25)
+        }
     }
 
     @objc private func update() {
         let d = Downloads.shared
-        isHidden = d.items.isEmpty
-        button.contentTintColor = tint.withAlphaComponent(0.7)
-        if d.hasRunning {
-            button.image = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Downloads")?
-                .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-            ring.isHidden = false
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                ring.strokeColor = NSColor.controlAccentColor.cgColor
-            }
-            ring.strokeEnd = max(0.03, d.overallFraction)
+        button.contentTintColor = tint
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            track.backgroundColor = tint.withAlphaComponent(0.2).cgColor
+            fill.backgroundColor = NSColor.controlAccentColor.cgColor
+        }
+        let running = d.hasRunning
+        if running && track.isHidden { BrowserMotion.animate(track, keyPath: "opacity", from: 0, to: 1, duration: 0.2) }
+        track.isHidden = !running
+        fill.isHidden = !running
+        if running {
+            setFill(d.overallFraction, animated: true)
+            button.setAccessibilityValue("\(Int(d.overallFraction * 100)) percent")
         } else {
-            button.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "Downloads")?
-                .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-            ring.isHidden = true
+            button.setAccessibilityValue(nil)
         }
         (popover?.contentViewController as? DownloadsListController)?.reload()
     }
@@ -152,15 +177,21 @@ final class DownloadsButton: NSView {
         if let popover, popover.isShown { popover.close(); return }
         let p = NSPopover()
         p.behavior = .transient
+        p.animates = true
         p.contentViewController = DownloadsListController()
-        p.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        p.show(relativeTo: bounds, of: self, preferredEdge: .minY)
         popover = p
     }
 }
 
-/// The list in the downloads popover.
+/// The list in the downloads popover. Rows are built once per download and then updated in place, so
+/// progress ticks never rebuild the list (which made it flicker and swallowed clicks on its buttons).
 final class DownloadsListController: NSViewController {
     private let stack = NSStackView()
+    private let clear = HoverButton()
+    private let empty = NSTextField(labelWithString: "No downloads yet")
+    private var rows: [ObjectIdentifier: DownloadRow] = [:]
+    private var shown: [ObjectIdentifier] = []
 
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 60))
@@ -175,31 +206,50 @@ final class DownloadsListController: NSViewController {
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             root.widthAnchor.constraint(equalToConstant: 340),
         ])
+        let header = NSTextField(labelWithString: "Downloads")
+        header.font = .systemFont(ofSize: 13, weight: .semibold)
+        clear.imagePosition = .noImage
+        clear.attributedTitle = NSAttributedString(string: "Clear", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        clear.horizontalPadding = 8
+        clear.cornerRadius = 6
+        clear.toolTip = "Remove finished downloads from the list"
+        clear.target = self
+        clear.action = #selector(clearFinished)
+        clear.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let head = NSStackView(views: [header, NSView(), clear])
+        head.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 4, right: 0)
+        add(head)
+        empty.textColor = .secondaryLabelColor
+        empty.alignment = .center
+        add(empty)
         view = root
         reload()
     }
 
     func reload() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let header = NSTextField(labelWithString: "Downloads")
-        header.font = .systemFont(ofSize: 13, weight: .semibold)
-        let clear = HoverButton()
-        clear.imagePosition = .noImage
-        clear.attributedTitle = NSAttributedString(string: "Clear", attributes: [
-            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-        clear.horizontalPadding = 6
-        clear.target = self
-        clear.action = #selector(clearFinished)
-        let head = NSStackView(views: [header, NSView(), clear])
-        head.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 4, right: 0)
-        add(head)
-        for item in Downloads.shared.items.prefix(12) { add(DownloadRow(item: item)) }
-        if Downloads.shared.items.isEmpty {
-            let none = NSTextField(labelWithString: "No downloads yet")
-            none.textColor = .secondaryLabelColor
-            add(none)
+        let items = Array(Downloads.shared.items.prefix(12))
+        let ids = items.map(ObjectIdentifier.init)
+        if ids != shown {
+            for (id, row) in rows where !ids.contains(id) { row.removeFromSuperview(); rows[id] = nil }
+            for (i, item) in items.enumerated() {
+                let id = ObjectIdentifier(item)
+                let row = rows[id] ?? DownloadRow(item: item)
+                rows[id] = row
+                if row.superview !== stack {
+                    stack.insertArrangedSubview(row, at: i + 1)
+                    row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+                } else if stack.arrangedSubviews.firstIndex(of: row) != i + 1 {
+                    stack.removeArrangedSubview(row)
+                    stack.insertArrangedSubview(row, at: i + 1)
+                }
+            }
+            shown = ids
         }
+        rows.values.forEach { $0.refresh() }
+        empty.isHidden = !items.isEmpty
+        clear.isEnabled = Downloads.shared.items.contains { $0.state != .running }
     }
 
     private func add(_ v: NSView) {
@@ -213,40 +263,29 @@ final class DownloadsListController: NSViewController {
 /// One download: file icon, name, progress or size, and a button to show it in Finder (or cancel).
 final class DownloadRow: NSView {
     private let item: Downloads.Item
+    private let icon = NSImageView()
+    private let detail = NSTextField(labelWithString: "")
+    private let bar = NSProgressIndicator()
+    private let action = HoverButton()
+    private var state: Downloads.Item.State?
     private var hovering = false { didSet { needsDisplay = true } }
 
     init(item: Downloads.Item) {
         self.item = item
         super.init(frame: .zero)
-        let icon = NSImageView()
-        if let dest = item.destination, item.state == .finished {
-            icon.image = NSWorkspace.shared.icon(forFile: dest.path)
-        } else {
-            icon.image = NSWorkspace.shared.icon(for: .data)
-        }
         let name = NSTextField(labelWithString: item.name)
         name.font = .systemFont(ofSize: 12.5, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let detail = NSTextField(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 11)
-        detail.textColor = item.state == .failed ? .systemRed : .secondaryLabelColor
-        let bar = NSProgressIndicator()
         bar.isIndeterminate = false
         bar.controlSize = .small
         bar.style = .bar
-        bar.doubleValue = item.fraction * 100
-        bar.isHidden = item.state != .running
         let text = NSStackView(views: [name, bar, detail])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
-        let action = HoverButton()
-        action.image = NSImage(systemSymbolName: item.state == .running ? "xmark.circle" : "magnifyingglass",
-                               accessibilityDescription: item.state == .running ? "Cancel" : "Show in Finder")?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         action.contentTintColor = .secondaryLabelColor
-        action.toolTip = item.state == .running ? "Cancel" : "Show in Finder"
         action.target = self
         action.action = #selector(secondary)
         let row = NSStackView(views: [icon, text, action])
@@ -263,17 +302,38 @@ final class DownloadRow: NSView {
         ])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
+        refresh()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Updates progress every time; swaps icon and button only when the state changes.
+    func refresh() {
+        bar.doubleValue = item.fraction * 100
+        detail.stringValue = detailText
+        detail.textColor = item.state == .failed ? .systemRed : .secondaryLabelColor
+        guard state != item.state else { return }
+        state = item.state
+        bar.isHidden = item.state != .running
+        if let dest = item.destination, item.state == .finished {
+            icon.image = NSWorkspace.shared.icon(forFile: dest.path)
+        } else {
+            icon.image = NSWorkspace.shared.icon(for: .data)
+        }
+        let running = item.state == .running
+        let title = running ? "Cancel" : "Show in Finder"
+        action.image = (running ? HugeIcon.cancelCircle : .folder).image(size: 16, label: title)
+        action.toolTip = title
+        action.setAccessibilityLabel(title)
+        action.isHidden = item.state == .failed
+    }
 
     private var detailText: String {
         switch item.state {
         case .running:
             let pct = Int(item.fraction * 100)
             if item.totalBytes > 0 {
-                let f = ByteCountFormatter()
-                return "\(pct)% of \(f.string(fromByteCount: item.totalBytes))"
+                return "\(pct)% of \(ByteCountFormatter().string(fromByteCount: item.totalBytes))"
             }
             return "\(pct)%"
         case .finished:
@@ -283,7 +343,7 @@ final class DownloadRow: NSView {
             }
             return "Done"
         case .failed:
-            return "Failed"
+            return "Failed or cancelled"
         }
     }
 
@@ -295,9 +355,15 @@ final class DownloadRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { "\(item.name), \(detailText)" }
+    override func accessibilityPerformPress() -> Bool { open(); return item.state == .finished }
 
     /// Clicking a finished download opens it.
-    override func mouseUp(with event: NSEvent) {
+    override func mouseUp(with event: NSEvent) { open() }
+
+    private func open() {
         guard item.state == .finished, let dest = item.destination else { return }
         NSWorkspace.shared.open(dest)
     }

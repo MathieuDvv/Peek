@@ -20,6 +20,12 @@ enum Chrome {
             ? NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1)
             : NSColor(srgbRed: 0.99, green: 0.99, blue: 0.99, alpha: 1)
     }
+    /// The new tab page's edge color (its vignette fades to this): true black in dark mode, white in light.
+    /// The active tab and toolbar take it on the new tab page so they flow into the page.
+    static let newTabEdge = NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black
+            : NSColor(srgbRed: 1, green: 0.86, blue: 0.70, alpha: 1)
+    }
     /// Corner radius of pills and the pinned group.
     static let pillRadius: CGFloat = 9
     /// Space between floating pills and the active tab or toolbar.
@@ -45,6 +51,12 @@ final class TabStripView: NSView {
     private weak var draggedItem: TabItemView?
     private var draggedCenter: CGFloat = 0
     private let newTabButton = HoverButton()
+    /// Always shown, left of the new tab button.
+    let downloads = DownloadsButton()
+    /// Where tabs must stop: the leftmost of the trailing buttons.
+    private var trailingControlsMinX: CGFloat {
+        downloads.frame.minX
+    }
 
     /// One point taller than the title bar: the strip overlaps the card's top border so the active
     /// tab covers it and flows into the toolbar without a line.
@@ -66,13 +78,15 @@ final class TabStripView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        newTabButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        newTabButton.image = HugeIcon.add.image(size: 17, label: "New Tab")
         newTabButton.contentTintColor = .secondaryLabelColor
         newTabButton.target = self
         newTabButton.action = #selector(newTab)
         newTabButton.toolTip = "New Tab (⌘T)"
+        newTabButton.setAccessibilityLabel("New Tab")
         addSubview(newTabButton)
+        downloads.tint = .secondaryLabelColor
+        addSubview(downloads)
 
     }
 
@@ -88,7 +102,9 @@ final class TabStripView: NSView {
     @objc private func newTab() { controller?.newTab() }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        // The pinned group needs more fill in dark mode to read as a shape against the dark frame.
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        NSColor.labelColor.withAlphaComponent(dark ? 0.11 : 0.065).setFill()
         for g in pinnedGroups { NSBezierPath(roundedRect: g, xRadius: Chrome.pillRadius, yRadius: Chrome.pillRadius).fill() }
     }
 
@@ -147,13 +163,14 @@ final class TabStripView: NSView {
 
     func tabItem(at pointInWindow: NSPoint) -> TabItemView? {
         let point = convert(pointInWindow, from: nil)
-        guard bounds.contains(point), point.x < newTabButton.frame.minX else { return nil }
+        guard bounds.contains(point), point.x < trailingControlsMinX else { return nil }
         return items.values.first { $0.acceptsTabPress(at: point) }
     }
 
     func canMoveWindow(at pointInWindow: NSPoint) -> Bool {
         let point = convert(pointInWindow, from: nil)
         return bounds.contains(point) && point.x >= leadingInset && !newTabButton.frame.contains(point)
+            && !downloads.frame.contains(point)
             && !items.values.contains { $0.containsBody(at: point) }
     }
 
@@ -167,7 +184,7 @@ final class TabStripView: NSView {
         }
         let first = group.first?.frame.midX ?? centerX
         let last = group.last?.frame.midX ?? centerX
-        let limit = max(first, min(last, newTabButton.frame.minX - source.frame.width / 2))
+        let limit = max(first, min(last, trailingControlsMinX - source.frame.width / 2))
         draggedCenter = min(max(centerX, first), limit)
         let current = source.frame.midX
         let goingLeft = centerX < current
@@ -223,8 +240,12 @@ final class TabStripView: NSView {
 
         // The new tab button always sits at the right edge.
         let plus: CGFloat = 28
-        newTabButton.frame = NSRect(x: bounds.width - plus - 8, y: top + TabItemView.contentMid(h) - 14, width: plus, height: 28)
-        let available = newTabButton.frame.minX - 8 - x
+        // Same right margin as the toolbar's and the Chat panel's last button (card inset + 8), and the
+        // toolbar's 4pt spacing, so the strip's buttons line up with the icons below them.
+        newTabButton.frame = NSRect(x: bounds.width - Chrome.inset - 8 - plus, y: top + TabItemView.contentMid(h) - 14,
+                                    width: plus, height: 28)
+        downloads.frame = newTabButton.frame.offsetBy(dx: -(plus + 4), dy: 0)
+        let available = trailingControlsMinX - 8 - x
         let count = CGFloat(max(regular.count, 1))
         let usable = available - gap * (count - 1)
         let splitCount = CGFloat(regular.filter { $0.splitTabs != nil }.count)
@@ -262,7 +283,24 @@ final class TabItemView: NSView {
     private let closeButton = HoverButton()
     private let leftPaneClose = HoverButton()
     private let rightPaneClose = HoverButton()
-    private var hovering = false { didSet { needsDisplay = true; updateClose() } }
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            updateClose()
+            guard BrowserMotion.enabled(for: self) else { hoverAmount = hovering ? 1 : 0; return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = hovering ? 0.12 : 0.2
+                context.timingFunction = BrowserMotion.timing
+                animator().hoverAmount = hovering ? 1 : 0
+            }
+        }
+    }
+    /// 0…1: how much of the hover pill shows (animated).
+    @objc dynamic var hoverAmount: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override static func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        key == "hoverAmount" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    }
     var isActive = false { didSet { if oldValue != isActive { needsDisplay = true } } }
     var groupPinned = false
     var splitTabs: (left: Tab, right: Tab)?
@@ -282,9 +320,9 @@ final class TabItemView: NSView {
             title.font = .systemFont(ofSize: 12.5, weight: .regular)
             title.lineBreakMode = .byTruncatingTail
         }
+        icon.wantsLayer = true
         for button in [closeButton, leftPaneClose, rightPaneClose] {
-            button.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+            button.image = HugeIcon.close.image(size: 12, stroke: 2)
             button.cornerRadius = 5
             button.target = self
         }
@@ -307,15 +345,15 @@ final class TabItemView: NSView {
 
     func refresh() {
         if let splitTabs {
-            icon.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Split tab")
+            icon.image = HugeIcon.split.image(size: 16, label: "Split tab")
             label.stringValue = splitTabs.left.title
             rightLabel.stringValue = splitTabs.right.title
             leftPaneClose.toolTip = "Close \(splitTabs.left.title)"
             rightPaneClose.toolTip = "Close \(splitTabs.right.title)"
             toolTip = "\(splitTabs.left.title) · \(splitTabs.right.title)"
         } else {
-            icon.image = tab.isBlank ? (.newTabMark ?? NSImage(systemSymbolName: "square.dashed", accessibilityDescription: nil))
-                : (tab.favicon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil))
+            icon.image = tab.isBlank ? (.newTabMark ?? HugeIcon.square.image(size: 16))
+                : (tab.favicon ?? HugeIcon.globe.image(size: 16))
             label.stringValue = tab.title
             toolTip = tab.title
         }
@@ -329,7 +367,9 @@ final class TabItemView: NSView {
     private var compact: Bool { body.width < 76 }
 
     private func updateClose() {
+        let wasHidden = closeButton.isHidden
         closeButton.isHidden = splitTabs != nil || groupPinned || !(hovering || (isActive && !compact))
+        if wasHidden && !closeButton.isHidden { BrowserMotion.fadeIn(closeButton) }
         leftPaneClose.isHidden = splitTabs == nil
         rightPaneClose.isHidden = splitTabs == nil
         rightLabel.isHidden = splitTabs == nil
@@ -344,8 +384,24 @@ final class TabItemView: NSView {
             let text: NSColor = isActive ? activeColor.contrastingText : .labelColor
             label.textColor = text
             rightLabel.textColor = text
-            icon.contentTintColor = tab.isBlank && splitTabs == nil ? text.withAlphaComponent(0.57) : text
-            for button in [closeButton, leftPaneClose, rightPaneClose] { button.contentTintColor = text }
+            icon.contentTintColor = tab.isBlank && splitTabs == nil ? text.withAlphaComponent(0.7) : text
+            for button in [closeButton, leftPaneClose, rightPaneClose] {
+                button.contentTintColor = text.withAlphaComponent(0.85)
+                button.hoverColor = text.withAlphaComponent(0.12)
+            }
+            // Dark favicons vanish on the dark frame: give them a light plate (like Safari's favorites).
+            let background = isActive ? activeColor : Chrome.frame
+            let needsPlate = splitTabs == nil && !tab.isBlank && tab.favicon.map {
+                !$0.isTemplate && ($0.averageLuminance ?? 1) < 0.22 && background.luminance < 0.2
+            } ?? false
+            if needsPlate, let favicon = tab.favicon {
+                let small = favicon.copy() as! NSImage
+                small.size = NSSize(width: 13, height: 13)
+                icon.image = small
+            }
+            icon.layer?.backgroundColor = needsPlate ? NSColor(white: 0.92, alpha: 1).cgColor : nil
+            icon.layer?.cornerRadius = 5
+            icon.layer?.cornerCurve = .continuous
         }
         needsDisplay = true
     }
@@ -374,13 +430,14 @@ final class TabItemView: NSView {
             p.close()
             activeColor.setFill()
             p.fill()
-        } else if hovering {
+        } else if hoverAmount > 0 {
             // Same top as the active tab; stops short of the card so the gap reads clearly.
             var pill = pillRect
             if groupPinned { pill = pill.insetBy(dx: 2, dy: 2) }
             let r: CGFloat = groupPinned ? Chrome.pillRadius - 2 : Chrome.pillRadius
             let path = NSBezierPath(roundedRect: pill, xRadius: r, yRadius: r)
-            NSColor.labelColor.withAlphaComponent(0.09).setFill()
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            NSColor.labelColor.withAlphaComponent((dark ? 0.13 : 0.09) * hoverAmount).setFill()
             path.fill()
         }
     }
@@ -418,9 +475,11 @@ final class TabItemView: NSView {
         if groupPinned {
             label.isHidden = true
             icon.frame = NSRect(x: b.midX - 8, y: mid - 8, width: 16, height: 16)
+            if icon.layer?.backgroundColor != nil { icon.frame = icon.frame.insetBy(dx: -1.5, dy: -1.5) }
             return
         }
         icon.frame = NSRect(x: compact ? b.midX - 8 : b.minX + 10, y: mid - 8, width: 16, height: 16)
+        if icon.layer?.backgroundColor != nil { icon.frame = icon.frame.insetBy(dx: -1.5, dy: -1.5) }
         closeButton.frame = compact ? NSRect(x: b.midX - 9, y: mid - 9, width: 18, height: 18)
                                     : NSRect(x: b.maxX - 24, y: mid - 9, width: 18, height: 18)
         let right = closeButton.isHidden ? b.maxX - 10 : b.maxX - 28

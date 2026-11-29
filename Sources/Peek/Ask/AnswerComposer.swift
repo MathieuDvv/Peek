@@ -110,8 +110,7 @@ final class AnswerComposer: NSView, NSTextViewDelegate {
         placeholder.isHidden = !editor.string.isEmpty
         send.isEnabled = enabled
         let title = isResponding ? "Stop responding" : "Send"
-        send.image = NSImage(systemSymbolName: isResponding ? "stop.fill" : "arrow.up", accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        send.image = (isResponding ? HugeIcon.stop : .arrowUp).image(size: 16, stroke: 2, label: title)
         send.toolTip = title
         send.setAccessibilityLabel(title)
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -120,7 +119,7 @@ final class AnswerComposer: NSView, NSTextViewDelegate {
             layer?.borderColor = NSColor.separatorColor.cgColor
             send.baseColor = NSColor.labelColor.withAlphaComponent(enabled ? 0.9 : 0.07)
             send.hoverColor = NSColor.labelColor.withAlphaComponent(0.73)
-            send.contentTintColor = enabled ? (dark ? .black : .white) : .tertiaryLabelColor
+            send.contentTintColor = enabled ? (dark ? .black : .white) : .secondaryLabelColor
         }
     }
 

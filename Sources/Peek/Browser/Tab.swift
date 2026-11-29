@@ -102,10 +102,25 @@ final class Tab: NSObject {
 
     var url: URL? { webView.url ?? pendingURL }
     var host: String? { url?.host?.lowercased() }
-    var isBlank: Bool { answer == nil && (url == nil || url?.absoluteString == "about:blank") }
+    var isBlank: Bool { !isPeekPage && (url == nil || url?.absoluteString == "about:blank") }
+    /// Shows one of Peek's own pages (an answer or Settings) instead of the web view.
+    var isPeekPage: Bool { answer != nil || settingsPage != nil }
 
     /// A real web page (not blank, not an answer page): something Ask can read.
-    var isWebPage: Bool { answer == nil && webView.url != nil && !isBlank }
+    var isWebPage: Bool { !isPeekPage && webView.url != nil && !isBlank }
+
+    /// Set while the tab shows Settings.
+    private(set) var settingsPage: SettingsView?
+
+    /// Turns this tab into the Settings page.
+    func showSettings(_ view: SettingsView) {
+        answer = nil
+        settingsPage = view
+        title = "Settings"
+        favicon = HugeIcon.settings.image(size: 16, stroke: 1.7)
+        themeColor = nil
+        window?.tabDidChange(self)
+    }
 
     /// Set when the tab shows a full-tab answer instead of a web page.
     private(set) var answer: AnswerView?
@@ -115,10 +130,11 @@ final class Tab: NSObject {
     /// Turns this tab into an answer page for `question`.
     func showAnswer(_ view: AnswerView) {
         if recentAnswer !== view { recentAnswer?.session.stop() }
+        settingsPage = nil
         answer = view
         recentAnswer = view
         title = view.search.query
-        favicon = NSImage(systemSymbolName: "bubble.left.fill", accessibilityDescription: nil)
+        favicon = HugeIcon.chat.image(size: 16, stroke: 1.8)
         themeColor = nil
         window?.tabDidChange(self)
     }
@@ -147,7 +163,13 @@ final class Tab: NSObject {
         leaveAnswer()
         ContentBlocker.shared.prepare(self, for: url)
         pendingURL = nil
-        webView.load(URLRequest(url: url))
+        // Files opened from Finder (as the default browser): let the page read its folder too, for its
+        // images and stylesheets.
+        if url.isFileURL {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     /// The web view remains behind a Chat result, including its scroll position.
@@ -159,8 +181,9 @@ final class Tab: NSObject {
     }
 
     private func leaveAnswer() {
-        guard answer != nil else { return }
+        guard isPeekPage else { return }
         answer = nil
+        settingsPage = nil
         favicon = host.flatMap { Self.cachedFavicon(for: $0) }
         titleChanged()
     }
@@ -194,7 +217,7 @@ final class Tab: NSObject {
     }
 
     private func titleChanged() {
-        guard answer == nil else { return }
+        guard !isPeekPage else { return }
         let t = webView.title ?? ""
         title = t.isEmpty ? (webView.url?.host ?? Browser.newTabTitle) : t
         changed(.title)
@@ -256,7 +279,7 @@ final class Tab: NSObject {
     }
 
     private func setThemeColor(_ c: NSColor?) {
-        guard answer == nil else { return }
+        guard !isPeekPage else { return }
         if let c, let old = themeColor?.usingColorSpace(.sRGB), let new = c.usingColorSpace(.sRGB),
            abs(old.redComponent - new.redComponent) + abs(old.greenComponent - new.greenComponent)
             + abs(old.blueComponent - new.blueComponent) < 0.02 { return }
@@ -342,7 +365,7 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         pictureInPictureFrames.removeAll()
-        guard answer == nil else { return }
+        guard !isPeekPage else { return }
         colorWork?.cancel()
         colorRevision += 1
         lastSnapshot = .distantPast

@@ -541,16 +541,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let wv = tab.webView
         navBar.back.isEnabled = wv.canGoBack
         navBar.forward.isEnabled = wv.canGoForward
-        navBar.reload.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise",
-                                      accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        navBar.reload.image = (wv.isLoading ? HugeIcon.close : .reload).image(size: 17)
+        navBar.reload.setAccessibilityLabel(wv.isLoading ? "Stop loading" : "Reload")
         navBar.showAddress(tab.url, title: tab.title, result: tab.resultSearch, isChat: tab.answer != nil)
         window?.title = tab.title
         applyChromeColors()
         refreshShield()
         updatePictureInPictureButton(for: tab)
         // Hidden on the new tab page (it has its own question box) and while the Chat panel is open.
-        navBar.chat.isHidden = tab.isBlank || tab.answer != nil || isAskOpen
+        navBar.chat.isHidden = tab.isBlank || tab.isPeekPage || isAskOpen
         if isAskOpen { askPanel.updateToggle() }
     }
 
@@ -560,7 +559,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Chat closed: the page's own color (white included). Chat open: the neutral gray, like Dia.
         webContainer.layer?.cornerRadius = isAskOpen ? Chrome.containerRadius - Chrome.inset : 0
         content.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color: NSColor? = isAskOpen ? nil : (activeTab?.themeColor?.opaque(over: Chrome.page) ?? Chrome.page)
+            let page = activeTab?.isBlank == true ? Chrome.newTabEdge : Chrome.page
+            let color: NSColor? = isAskOpen ? nil : (activeTab?.themeColor?.opaque(over: page) ?? page)
             let fill = color ?? Chrome.card
             strip.containerColor = fill
             // The active tab paints this same color. Apply both together to avoid a seam.
@@ -589,8 +589,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         button.isHidden = tab.pictureInPictureFrames.isEmpty
         button.toolTip = title
         button.setAccessibilityLabel(title)
-        button.image = NSImage(systemSymbolName: tab.isPictureInPictureActive ? "pip.exit" : "pip.enter",
-                               accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        button.image = (tab.isPictureInPictureActive ? HugeIcon.pipExit : .pipEnter).image(size: 17)
     }
 
     @objc func togglePictureInPicture() {
@@ -708,7 +707,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         navBar.unpinnedExtensions.isHidden = contexts.allSatisfy { manager.isPinned($0.uniqueIdentifier) }
         for ctx in contexts where manager.isPinned(ctx.uniqueIdentifier) {
             let action = ctx.action(for: activeTab)
-            let b = NavBarView.button("puzzlepiece.extension", ctx.webExtension.displayName ?? "Extension")
+            let b = NavBarView.button(.puzzle, ctx.webExtension.displayName ?? "Extension")
             if let img = action?.icon(for: NSSize(width: 16, height: 16)) ?? ctx.webExtension.icon(for: NSSize(width: 16, height: 16)) {
                 img.size = NSSize(width: 16, height: 16)
                 b.image = img

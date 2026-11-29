@@ -21,6 +21,9 @@ final class ChatSession: NSObject {
     private var displayed = ""
     private var pending = ""
     private var revealTask: Task<Void, Never>?
+    private var loaderLabel: NSTextField?
+    private var cited: [AIClient.Source] = []
+    private var consulted: [AIClient.Source] = []
     /// Called when a conversation starts or is cleared (to show or hide an empty state).
     var onChange: (() -> Void)?
     /// Opens links from answers in the browser instead of the default browser.
@@ -106,9 +109,15 @@ final class ChatSession: NSObject {
             guard request == id else { return }
             history.append(.init(role: "user", text: content))
             do {
-                let stop = try await AIClient.stream(system: Self.system, messages: history) { [weak self] piece in
+                let stop = try await AIClient.stream(system: Self.system, messages: history,
+                                                     webSearch: Prefs.webSearchEnabled) { [weak self] event in
                     guard let self, self.request == id else { return }
-                    self.appendReply(piece)
+                    switch event {
+                    case .text(let piece): self.appendReply(piece)
+                    case .searching(let query): self.showSearching(query)
+                    case .cited(let source): Self.add(source, to: &self.cited)
+                    case .consulted(let list): list.forEach { Self.add($0, to: &self.consulted) }
+                    }
                 }
                 guard request == id else { return }
                 // Let a brief burst continue to reveal in order when the final network event arrives.
@@ -138,6 +147,9 @@ final class ChatSession: NSObject {
             history.removeLast(history.count - historyBeforeRequest)
         }
         endReply(error: error)
+        if keepReply { showSources() }
+        cited = []
+        consulted = []
         pending = ""
         onChange?()
     }
@@ -203,6 +215,39 @@ final class ChatSession: NSObject {
         return contextLabel
     }
 
+    private static func add(_ source: AIClient.Source, to list: inout [AIClient.Source]) {
+        let key = source.url.absoluteString.lowercased()
+        if let i = list.firstIndex(where: { $0.url.absoluteString.lowercased() == key }) {
+            if list[i].title.isEmpty { list[i].title = source.title }
+        } else {
+            list.append(source)
+        }
+    }
+
+    /// Updates the "Thinking…" row while the model searches the web.
+    private func showSearching(_ query: String?) {
+        guard let loaderLabel else { return }
+        let text = query.map { "Searching the web for “\($0)”…" } ?? "Searching the web…"
+        guard loaderLabel.stringValue != text else { return }
+        loaderLabel.stringValue = text
+        loaderLabel.setAccessibilityLabel(text)
+        BrowserMotion.fadeIn(loaderLabel, from: 0.2)
+        NSAccessibility.post(element: loaderLabel, notification: .valueChanged)
+    }
+
+    /// The pages behind the answer: the cited ones, or what the search read when nothing was cited.
+    private func showSources() {
+        let list = cited.isEmpty ? Array(consulted.prefix(6)) : cited
+        guard !list.isEmpty else { return }
+        let view = SourcesView(sources: list, compact: style == .panel)
+        view.openLink = { [weak self] url in self?.openLink?(url) }
+        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(style == .page ? 16 : 10, after: last) }
+        let following = isNearEnd
+        add(view, scroll: false)
+        BrowserMotion.fadeIn(view, offset: -4)
+        if following { scrollToEnd() }
+    }
+
     private func beginReply() {
         replyText = ""
         displayed = ""
@@ -219,6 +264,9 @@ final class ChatSession: NSObject {
         let label = NSTextField(labelWithString: "Thinking…")
         label.font = .systemFont(ofSize: bodySize - 2)
         label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        loaderLabel = label
         let row = NSStackView(views: [spinner, label, NSView()])
         row.spacing = 8
         row.alignment = .centerY
@@ -266,6 +314,7 @@ final class ChatSession: NSObject {
         if reply.superview == nil {
             loader?.removeFromSuperview()
             loader = nil
+            loaderLabel = nil
             add(reply, scroll: false)
             BrowserMotion.fadeIn(reply, from: 0.3, offset: -3)
         }
@@ -278,6 +327,7 @@ final class ChatSession: NSObject {
         if !replyText.isEmpty { renderReply(replyText) }
         loader?.removeFromSuperview()
         loader = nil
+        loaderLabel = nil
         reply = nil
         if let error {
             let label = NSTextField(wrappingLabelWithString: error)
@@ -313,7 +363,10 @@ final class ChatSession: NSObject {
 
     /// Renders ChatGPT's Markdown: paragraphs, headings, bulleted and numbered lists with hanging indents,
     /// code blocks, and inline bold, italics, code and links.
-    static func render(markdown: String, size: CGFloat) -> NSAttributedString {
+    static func render(markdown raw: String, size: CGFloat) -> NSAttributedString {
+        // Web citations arrive as "([site.com](url))": drop the parentheses; `inline` draws them as chips.
+        let markdown = raw.replacingOccurrences(of: #"\(\s*(\[[^\]\n]+\]\(https?://[^)\s]+\))\s*\)"#, with: " $1",
+                                                options: .regularExpression)
         let out = NSMutableAttributedString()
         var inCode = false
         var pendingGap = false
@@ -384,10 +437,115 @@ final class ChatSession: NSObject {
             if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
             var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
             if intent.contains(.code) { attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.07) }
-            if let link = run.link { attrs[.link] = link }
-            out.append(NSAttributedString(string: String(attr[run.range].characters), attributes: attrs))
+            let text = String(attr[run.range].characters)
+            if let link = run.link {
+                attrs[.link] = link
+                if isCitation(text, link: link) {
+                    // A source citation: small, quiet and set apart, like a footnote.
+                    attrs[.font] = NSFont.systemFont(ofSize: base.pointSize - 3, weight: .medium)
+                    attrs[.foregroundColor] = NSColor.secondaryLabelColor
+                    attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.07)
+                    attrs[.baselineOffset] = 1
+                    attrs[.citation] = true
+                    out.append(NSAttributedString(string: "\u{2009}" + text + "\u{2009}", attributes: attrs))
+                    continue
+                }
+            }
+            out.append(NSAttributedString(string: text, attributes: attrs))
         }
         return out
+    }
+
+    /// A link whose text is just a site name ("nytimes.com", "Wikipedia") is a citation.
+    private static func isCitation(_ text: String, link: URL) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !t.isEmpty, t.count <= 40, !t.contains(" ") || t.split(separator: " ").count <= 2 else { return false }
+        let host = (link.host ?? "").lowercased().replacingOccurrences(of: "www.", with: "")
+        return t == host || host.hasSuffix(t) || t.hasSuffix(host) || (t.contains(".") && !t.contains(" "))
+    }
+}
+
+extension NSAttributedString.Key {
+    static let citation = NSAttributedString.Key("PeekCitation")
+}
+
+/// "Sources" under an answer: one pill per page, with its favicon and site name.
+final class SourcesView: NSView {
+    var openLink: ((URL) -> Void)?
+    private let header = NSTextField(labelWithString: "Sources")
+    private var chips: [HoverButton] = []
+    private let sources: [AIClient.Source]
+    private var heightConstraint: NSLayoutConstraint!
+    private static let chipHeight: CGFloat = 28
+    private static let spacing: CGFloat = 6
+
+    init(sources: [AIClient.Source], compact: Bool) {
+        self.sources = sources
+        super.init(frame: .zero)
+        header.font = .systemFont(ofSize: compact ? 11.5 : 12.5, weight: .semibold)
+        header.textColor = .secondaryLabelColor
+        header.setAccessibilityRole(.staticText)
+        addSubview(header)
+        for (i, source) in sources.enumerated() {
+            let chip = HoverButton()
+            chip.imagePosition = .imageLeading
+            chip.imageHugsTitle = true
+            chip.image = Self.icon(for: source)
+            chip.contentTintColor = .secondaryLabelColor
+            chip.attributedTitle = NSAttributedString(string: "\u{2009}\(i + 1)  \(source.host)", attributes: [
+                .font: NSFont.systemFont(ofSize: compact ? 11.5 : 12.5, weight: .medium),
+                .foregroundColor: NSColor.labelColor,
+            ])
+            chip.cornerRadius = Self.chipHeight / 2
+            chip.horizontalPadding = 9
+            chip.baseColor = chip.resolve(NSColor.labelColor.withAlphaComponent(0.06))
+            chip.toolTip = source.title.isEmpty ? source.url.absoluteString : "\(source.title)\n\(source.url.absoluteString)"
+            chip.setAccessibilityLabel("Source \(i + 1): \(source.title.isEmpty ? source.host : source.title), \(source.host)")
+            chip.tag = i
+            chip.target = self
+            chip.action = #selector(open(_:))
+            addSubview(chip)
+            chips.append(chip)
+        }
+        heightConstraint = heightAnchor.constraint(equalToConstant: 60)
+        heightConstraint.isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Sources")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private static func icon(for source: AIClient.Source) -> NSImage {
+        if let favicon = Tab.cachedFavicon(for: source.url.host ?? "") {
+            let copy = favicon.copy() as! NSImage
+            copy.size = NSSize(width: 14, height: 14)
+            return copy
+        }
+        return HugeIcon.globe.image(size: 14)
+    }
+
+    /// Wraps the pills onto as many lines as the width needs.
+    override func layout() {
+        super.layout()
+        let h = header.intrinsicContentSize.height
+        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h)
+        var x: CGFloat = 0, y = h + 8
+        for chip in chips {
+            let w = min(bounds.width, chip.intrinsicContentSize.width)
+            if x > 0, x + w > bounds.width { x = 0; y += Self.chipHeight + Self.spacing }
+            chip.frame = NSRect(x: x, y: y, width: w, height: Self.chipHeight)
+            x += w + Self.spacing
+        }
+        let total = chips.isEmpty ? h : y + Self.chipHeight
+        if abs(heightConstraint.constant - total) > 0.5 { heightConstraint.constant = total }
+    }
+
+    @objc private func open(_ sender: HoverButton) {
+        guard sources.indices.contains(sender.tag) else { return }
+        openLink?(sources[sender.tag].url)
     }
 }
 

@@ -1,18 +1,10 @@
 {
   "fill" : {
-    "automatic-gradient" : "extended-srgb:0.97300,0.93600,0.85600,1.00000"
+    "solid" : "srgb:0.00000,0.00000,0.00000,1.00000"
   },
-  "fill-specializations" : [
-    {
-      "appearance" : "dark",
-      "value" : {
-        "automatic-gradient" : "extended-srgb:0.21200,0.16400,0.11500,1.00000"
-      }
-    }
-  ],
   "groups" : [
     {
-      "name" : "Amber glass",
+      "name" : "Grid sphere",
       "layers" : [
         {
           "fill-specializations" : [
@@ -24,13 +16,17 @@
             }
           ],
           "image-name" : "PeekMark.svg",
-          "name" : "Carved mountain"
+          "name" : "Grid sphere"
         }
       ],
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
+      },
       "specular" : true,
       "translucency" : {
-        "enabled" : true,
-        "value" : 0.35
+        "enabled" : false,
+        "value" : 0
       }
     }
   ],

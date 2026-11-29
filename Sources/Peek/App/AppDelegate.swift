@@ -6,8 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private(set) var windows: [BrowserWindowController] = []
     var recentlyClosed: [URL] = []
-    private var settings: SettingsWindowController?
     private var cleanTimer: Timer?
+    private var appearanceObserver: NSKeyValueObservation?
     private let extensionsMenu = NSMenu(title: "Extensions")
     private let bookmarksMenu = NSMenu(title: "Bookmarks")
     private var pendingOpenURLs: [URL] = []
@@ -22,6 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sessionURL: URL { Prefs.supportDirectory.appendingPathComponent("session.json") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Prefs.applyTheme()
+        // With the "System" theme, follow macOS switching between light and dark.
+        appearanceObserver = NSApp.observe(\.effectiveAppearance) { _, _ in
+            MainActor.assumeIsolated { Prefs.syncCurrentAppearance() }
+        }
         buildMenu()
         ContentBlocker.shared.start()
         ExtensionManager.shared.loadInstalled()
@@ -170,10 +175,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.runModal()
     }
 
+    /// Settings open in a tab: an existing Settings tab is brought forward, otherwise a new tab opens.
     @objc func showSettings(_ sender: Any?) {
-        if settings == nil { settings = SettingsWindowController() }
-        settings?.showWindow(nil)
-        settings?.window?.makeKeyAndOrderFront(nil)
+        for w in windows {
+            if let tab = w.tabs.first(where: { $0.settingsPage != nil }) {
+                w.select(tab)
+                w.showWindow(nil)
+                return
+            }
+        }
+        let w = current ?? makeWindow(saved: nil)
+        let tab = w.openTab(url: nil)
+        tab.showSettings(SettingsView())
+        w.select(tab, focus: false)
+        w.showWindow(nil)
     }
 
     @objc func installFromStore(_ sender: Any?) {

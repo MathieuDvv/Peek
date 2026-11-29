@@ -1,8 +1,10 @@
 import AppKit
+import UniformTypeIdentifiers
 
-/// Settings, laid out like System Settings: rounded groups of rows, a label on the left and a control on
+/// The Settings page, shown in a tab: rounded groups of rows, a label on the left and a control on
 /// the right, with an explanation under the group when one helps.
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+final class SettingsView: NSView {
+    private let scroll = NSScrollView()
     private let chatgptStatus = NSTextField(labelWithString: "")
     private let chatgptButton = NSButton(title: "Connect…", target: nil, action: nil)
     private let modelPopup = NSPopUpButton()
@@ -13,7 +15,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var didRequestModels = false
     private let cleanPopup = NSPopUpButton()
     private let searchPopup = NSPopUpButton()
+    private let themeControl = NSSegmentedControl(labels: ["System", "Light", "Dark"], trackingMode: .selectOne,
+                                                  target: nil, action: nil)
+    private let themeValues = ["system", "light", "dark"]
+    private let defaultStatus = NSTextField(labelWithString: "")
+    private let defaultButton = NSButton(title: "Make Default", target: nil, action: nil)
     private let blockerSwitch = NSSwitch()
+    private let webSearchSwitch = NSSwitch()
     private let blockerStatus = NSTextField(wrappingLabelWithString: "")
     private let updateButton = NSButton(title: "Update Now", target: nil, action: nil)
     private let allowlistLabel = NSTextField(labelWithString: "")
@@ -29,15 +37,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     ]
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
-                         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        w.title = "Settings"
-        w.titlebarAppearsTransparent = true
-        w.isReleasedWhenClosed = false
-        super.init(window: w)
-        w.delegate = self
+        super.init(frame: .zero)
+        wantsLayer = true
         build()
-        w.center()
+        updateColors()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBlocker), name: .blockerListsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBlocker), name: .blockerStatusDidChange, object: nil)
     }
@@ -46,12 +49,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Layout
 
+    private func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = Chrome.page.cgColor }
+    }
+
+    override func viewDidChangeEffectiveAppearance() { updateColors() }
+
+    /// Fresh account, model and blocker state each time the page is shown.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { didRequestModels = false; return }
+        refreshDefaultBrowser()
+        refreshChatGPT()
+        if !didRequestModels { loadModels() }
+        refreshBlocker()
+    }
+
     private func build() {
-        guard let content = window?.contentView else { return }
-        let background = NSVisualEffectView()
-        background.material = .windowBackground
-        background.blendingMode = .behindWindow
-        background.state = .active
+        let content = FlippedView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        content.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
+        let title = NSTextField(labelWithString: "Settings")
+        title.font = .systemFont(ofSize: 26, weight: .semibold)
+        title.setAccessibilityRole(.staticText)
 
         // Ask & Chat
         chatgptButton.target = self
@@ -83,8 +115,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         accountText.orientation = .vertical
         accountText.alignment = .leading
         accountText.spacing = 2
-        let logo = NSImageView(image: NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))!)
+        let logo = NSImageView(image: HugeIcon.sparkles.image(size: 18, stroke: 1.7))
         logo.contentTintColor = .white
         let logoTile = NSView()
         logoTile.wantsLayer = true
@@ -98,8 +129,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ])
         let account = NSStackView(views: [logoTile, accountText])
         account.spacing = 10
+        webSearchSwitch.state = Prefs.webSearchEnabled ? .on : .off
+        webSearchSwitch.target = self
+        webSearchSwitch.action = #selector(webSearchChanged)
+        webSearchSwitch.setAccessibilityLabel("Search the web when answering")
         let ai = Self.group([Self.row(leading: account, trailing: chatgptButton),
-                             Self.row(leading: modelText, trailing: modelControls)])
+                             Self.row(leading: modelText, trailing: modelControls),
+                             Self.row("Search the web when answering", webSearchSwitch)])
         let aiNote = Self.note("Ask and Chat run on your ChatGPT plan. To cap how much Peek can use, open ChatGPT ▸ Settings ▸ Usage.")
 
         // Browsing
@@ -111,6 +147,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanPopup.selectItem(at: cleanOptions.firstIndex { $0.1 == Prefs.autoCleanHours } ?? 3)
         cleanPopup.target = self
         cleanPopup.action = #selector(cleanChanged)
+        themeControl.selectedSegment = themeValues.firstIndex(of: Prefs.theme) ?? 0
+        themeControl.target = self
+        themeControl.action = #selector(themeChanged)
+        themeControl.setAccessibilityLabel("Appearance")
+        defaultButton.target = self
+        defaultButton.action = #selector(makeDefault)
+        defaultButton.bezelStyle = .push
+        defaultStatus.font = .systemFont(ofSize: 12)
+        defaultStatus.textColor = .secondaryLabelColor
+        let defaultTitle = NSTextField(labelWithString: "Default browser")
+        defaultTitle.font = .systemFont(ofSize: 13)
+        let defaultText = NSStackView(views: [defaultTitle, defaultStatus])
+        defaultText.orientation = .vertical
+        defaultText.alignment = .leading
+        defaultText.spacing = 2
+        let appearance = Self.group([Self.row("Appearance", themeControl),
+                                     Self.row(leading: defaultText, trailing: defaultButton)])
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshDefaultBrowser),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
         let browsing = Self.group([Self.row("Search engine", searchPopup), Self.row("Close unpinned tabs", cleanPopup)])
         let browsingNote = Self.note("Unpinned tabs you haven't looked at for this long are closed automatically. Pinned tabs always stay.")
 
@@ -142,6 +197,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let privacyNote = Self.note("Uses uBlock Origin's lists: uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list. Turn the blocker off for one site with the shield in the toolbar.")
 
         let stack = NSStackView(views: [
+            Self.padded(title),
+            Self.header("General"), appearance,
             Self.header("Ask & Chat"), ai, aiNote,
             Self.header("Browsing"), browsing, browsingNote,
             Self.header("Privacy"), privacy, privacyNote,
@@ -150,19 +207,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         stack.alignment = .leading
         stack.spacing = 8
         for n in [aiNote, browsingNote] { stack.setCustomSpacing(24, after: n) }
+        stack.setCustomSpacing(20, after: stack.arrangedSubviews[0])
+        stack.setCustomSpacing(24, after: appearance)
 
-        for v in [background, stack] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(v)
-        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            background.topAnchor.constraint(equalTo: content.topAnchor), background.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            background.leadingAnchor.constraint(equalTo: content.leadingAnchor), background.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 44),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
-            content.widthAnchor.constraint(equalToConstant: 560),
+            // A centered, readable column, like the answer pages.
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 40),
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            stack.widthAnchor.constraint(equalToConstant: 600).withPriority(.preferred),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -48),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
         ])
         for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         refreshChatGPT()
@@ -179,7 +235,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let l = NSTextField(wrappingLabelWithString: text)
         l.font = .systemFont(ofSize: 11.5)
         l.textColor = .secondaryLabelColor
-        l.preferredMaxLayoutWidth = 500
+        l.preferredMaxLayoutWidth = 560
         return padded(l)
     }
 
@@ -309,7 +365,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 chatgptStatus.stringValue = error.localizedDescription
             }
             chatgptButton.isEnabled = true
-            if acct.isConnected { loadModels(); window?.makeKeyAndOrderFront(nil) }
+            // Sign-in happens in another tab; come back here once it's done.
+            if acct.isConnected { loadModels(); AppDelegate.shared.showSettings(nil) }
         }
     }
 
@@ -326,6 +383,40 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func searchChanged() { Prefs.searchTemplate = searchOptions[searchPopup.indexOfSelectedItem].1 }
 
     // MARK: Privacy
+
+    // MARK: Default browser
+
+    private static var isDefaultBrowser: Bool {
+        guard let probe = URL(string: "https://example.com"),
+              let handler = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return false }
+        return handler.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+            || Bundle(url: handler)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    @objc private func refreshDefaultBrowser() {
+        let isDefault = Self.isDefaultBrowser
+        defaultStatus.stringValue = isDefault ? "Peek opens your links" : "Links open in another browser"
+        defaultButton.title = isDefault ? "Default" : "Make Default"
+        defaultButton.isEnabled = !isDefault
+    }
+
+    /// Asks macOS to make Peek the handler for web links and pages; macOS confirms with the user.
+    @objc private func makeDefault() {
+        let app = Bundle.main.bundleURL
+        Task { @MainActor in
+            for scheme in ["http", "https"] {
+                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme)
+            }
+            for type in [UTType.html, UTType("public.xhtml")].compactMap({ $0 }) {
+                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type)
+            }
+            refreshDefaultBrowser()
+        }
+    }
+
+    @objc private func themeChanged() { Prefs.theme = themeValues[max(0, themeControl.selectedSegment)] }
+
+    @objc private func webSearchChanged() { Prefs.webSearchEnabled = webSearchSwitch.state == .on }
 
     @objc private func blockerChanged() {
         Prefs.blockerEnabled = blockerSwitch.state == .on
@@ -353,15 +444,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         clearAllowlist.isEnabled = n > 0
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        refreshChatGPT()
-        if !didRequestModels { loadModels() }
-        refreshBlocker()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        didRequestModels = false
-    }
 }
 
 /// The rounded background of a settings group.
@@ -381,7 +463,8 @@ private final class GroupView: NSView {
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.7)).cgColor
+            // Visibly set off from the page in both modes.
+            layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.035)).cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
         }
     }

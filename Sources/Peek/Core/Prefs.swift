@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Security
 
 extension Notification.Name {
@@ -36,6 +36,34 @@ enum Prefs {
     static var filtersVersion: Int {
         get { d.integer(forKey: "filtersVersion") }
         set { d.set(newValue, forKey: "filtersVersion") }
+    }
+
+    /// "system", "light" or "dark".
+    static var theme: String {
+        get { d.string(forKey: "theme") ?? "system" }
+        set { d.set(newValue, forKey: "theme"); applyTheme() }
+    }
+
+    /// Applies `theme` to the whole app (nil follows macOS).
+    static func applyTheme() {
+        switch theme {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+        syncCurrentAppearance()
+    }
+
+    /// Colors resolved outside of drawing use the thread's current appearance, which otherwise stays on
+    /// macOS's setting even when Peek has its own theme. Keep it in step with the app.
+    static func syncCurrentAppearance() {
+        NSAppearance.current = NSApp.effectiveAppearance
+    }
+
+    /// Lets Ask and Chat search the web and cite their sources.
+    static var webSearchEnabled: Bool {
+        get { d.object(forKey: "webSearchEnabled") as? Bool ?? true }
+        set { d.set(newValue, forKey: "webSearchEnabled") }
     }
 
     static var searchTemplate: String {
