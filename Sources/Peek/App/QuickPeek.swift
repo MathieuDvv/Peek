@@ -27,7 +27,6 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let modeChip = HoverButton()
     private let icon = NSImageView()
     private let surface = QuickPeekBarSurface()
-    private var openingPoint = NSPoint.zero
     private var dismissal: Task<Void, Never>?
     private var isOpen = false
     private var previousMode: Bool?
@@ -89,7 +88,7 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         bar.isRestorable = false
 
         icon.image = .newTabMark ?? HugeIcon.search.image(size: 16)
-        icon.contentTintColor = NSColor(white: 0.83, alpha: 1)
+        icon.contentTintColor = NSColor(white: 0.92, alpha: 1)
         icon.imageScaling = .scaleNone
         field.font = .systemFont(ofSize: 15, weight: .medium)
         field.textColor = .white
@@ -107,8 +106,11 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         modeChip.imageHugsTitle = true
         modeChip.cornerRadius = 10
         modeChip.horizontalPadding = 9
-        modeChip.baseColor = NSColor.white.withAlphaComponent(0.10)
-        modeChip.hoverColor = NSColor.white.withAlphaComponent(0.17)
+        modeChip.layer?.cornerRadius = 10
+        modeChip.layer?.cornerCurve = .continuous
+        modeChip.layer?.borderWidth = 1
+        modeChip.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        modeChip.hoverColor = NSColor(white: 1, alpha: 0.12)
         modeChip.contentTintColor = NSColor(white: 0.90, alpha: 1)
         modeChip.target = self
         modeChip.action = #selector(toggleMode)
@@ -146,14 +148,10 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         dismissal = nil
         isOpen = true
         let visible = screen.visibleFrame
-        let width = min(392, visible.width - 32)
+        let width = min(424, visible.width - 32)
         let top = min(visible.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
-        let right = visible.maxX - 16
-        let notchEdge = screen.auxiliaryTopRightArea?.minX
-        // Open just under the right edge of the camera housing, with a corner placement on other displays.
-        let x = notchEdge.map { max(visible.minX + 16, min(right - width, $0 - 24)) } ?? right - width
+        let x = min(max(screen.frame.midX - width / 2, visible.minX + 16), visible.maxX - width - 16)
         let height = QuickPeekBarSurface.height
-        openingPoint = NSPoint(x: notchEdge.map { min(width - 22, max(22, $0 - x)) } ?? width - 30, y: height - 4)
         bar.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
         field.stringValue = ""
         forcedAsk = nil
@@ -161,16 +159,16 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         bar.makeKeyAndOrderFront(nil)
         bar.makeFirstResponder(field)
         surface.layoutSubtreeIfNeeded()
-        surface.morph(from: openingPoint, opening: true)
+        surface.morph(opening: true)
     }
 
     func hide(animated: Bool = true) {
         guard isOpen else { return }
         isOpen = false
         if animated && BrowserMotion.enabled(for: surface) {
-            surface.morph(from: openingPoint, opening: false)
+            surface.morph(opening: false)
             dismissal = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(160))
+                try? await Task.sleep(for: .seconds(QuickPeekBarSurface.dismissalDuration))
                 guard let self, !Task.isCancelled else { return }
                 self.bar.orderOut(nil)
                 self.dismissal = nil

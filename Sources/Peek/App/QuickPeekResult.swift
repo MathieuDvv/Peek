@@ -15,6 +15,7 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     private var tucked = false
     private var transitioning = false
     private var closed = false
+    private var slide: Task<Void, Never>?
 
     init(query: String, ask: Bool) {
         self.query = query
@@ -139,10 +140,10 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
             refreshDock()
         } else {
             transitioning = true
-            panel.setFrame(frame.offsetBy(dx: 18, dy: 0), display: true)
+            panel.setFrame(frame.offsetBy(dx: min(130, width * 0.27), dy: 0), display: true)
             panel.alphaValue = 0
             panel.makeKeyAndOrderFront(nil)
-            animatePanel(to: frame, alpha: 1, duration: 0.29, completion: finishShowing)
+            animatePanel(to: frame, alpha: 1, duration: 0.40, completion: finishShowing)
             BrowserMotion.fadeIn(chrome.island, from: 0.24, offset: 8)
         }
         if let answer {
@@ -173,7 +174,7 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
         let frame = NSRect(x: edge.windowX(width: width, in: visible),
                            y: max(visible.minY + 8, min(visible.maxY - height - 8, panel.frame.minY)),
                            width: width, height: height)
-        let travel = edge.outward * 28
+        let travel = edge.outward * (width + 8)
 
         if tucked {
             tucked = false
@@ -182,13 +183,13 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
             panel.setFrame(frame.offsetBy(dx: travel, dy: 0), display: true)
             panel.alphaValue = 0
             panel.makeKeyAndOrderFront(nil)
-            animatePanel(to: frame, alpha: 1, duration: 0.24, completion: finishShowing)
+            animatePanel(to: frame, alpha: 1, duration: 0.48, follow: (edge, visible), completion: finishShowing)
         } else {
             tucked = true
             transitioning = true
             chrome.resetHeader()
             let initial = panel.frame
-            animatePanel(to: initial.offsetBy(dx: travel, dy: 0), alpha: 0, duration: 0.18) { [weak self] in
+            animatePanel(to: initial.offsetBy(dx: travel, dy: 0), alpha: 0, duration: 0.36, follow: (edge, visible)) { [weak self] in
                 guard let self, !self.closed else { return }
                 self.panel.orderOut(nil)
                 self.panel.setFrame(frame, display: false)
@@ -204,19 +205,48 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
         refreshDock()
     }
 
-    private func animatePanel(to frame: NSRect, alpha: CGFloat, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
+    private func animatePanel(to frame: NSRect, alpha: CGFloat, duration: TimeInterval,
+                              follow: (edge: QuickPeekEdge, screen: NSRect)? = nil,
+                              completion: @escaping @MainActor () -> Void) {
+        slide?.cancel()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
             panel.alphaValue = alpha
             completion()
             return
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = BrowserMotion.timing
-            panel.animator().setFrame(frame, display: true)
-            panel.animator().alphaValue = alpha
-        } completionHandler: { Task { @MainActor in completion() } }
+        let start = panel.frame
+        let startAlpha = panel.alphaValue
+        let clock = ContinuousClock()
+        let began = clock.now
+        slide = Task { [weak self] in
+            guard let self else { return }
+            let finish = began.advanced(by: .seconds(duration))
+            while !Task.isCancelled {
+                let now = clock.now
+                if now >= finish { break }
+                let elapsed = began.duration(to: now).components
+                let progress = max(0, min(1, (Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18) / duration))
+                let distance = alpha == 0
+                    ? progress * progress * (2 - progress)
+                    : 1 - pow(1 - progress, 3)
+                let position = NSPoint(x: start.minX + (frame.minX - start.minX) * distance,
+                                       y: start.minY + (frame.minY - start.minY) * distance)
+                self.panel.setFrameOrigin(position)
+                let fade = alpha == 0 ? max(0, 1 - distance / 0.82) : min(1, distance * 1.5)
+                self.panel.alphaValue = abs(alpha - startAlpha) * fade + min(alpha, startAlpha)
+                if let follow {
+                    let movingFrame = NSRect(origin: position, size: start.size)
+                    self.dockHandle.place(at: follow.edge, of: movingFrame, in: follow.screen, tucked: false, inMotion: true)
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard !Task.isCancelled, !self.closed else { return }
+            self.panel.setFrame(frame, display: true)
+            self.panel.alphaValue = alpha
+            self.slide = nil
+            completion()
+        }
     }
 
     func close() { panel.close() }
@@ -242,6 +272,8 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         closed = true
+        slide?.cancel()
+        slide = nil
         dockHandle.hide()
         observers.removeAll()
         tab?.close()
@@ -272,6 +304,7 @@ private final class QuickPeekResultChrome: NSView {
     let reload = NavBarView.button(.reload, "Reload (⌘R)")
     let open = HoverButton()
     let island = NSView()
+    private let header = NSView()
     private let toolbar = NSView()
     private let address = NSView()
     private let title = NSTextField(labelWithString: "")
@@ -279,13 +312,19 @@ private final class QuickPeekResultChrome: NSView {
     private let symbol = NSImageView()
     private static let inset: CGFloat = 8
     private static let headerHeight: CGFloat = 45
-    private var pageTop: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
     private var headerVisible = false
+    private var pendingHeader: Bool?
+    private var hoverTask: Task<Void, Never>?
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
+        header.wantsLayer = true
+        header.layer?.cornerRadius = 15
+        header.layer?.cornerCurve = .continuous
+        header.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        header.layer?.borderWidth = 0.5
         setUpSurface(address, radius: 10)
         setUpSurface(island, radius: 14)
         island.layer?.masksToBounds = true
@@ -347,20 +386,24 @@ private final class QuickPeekResultChrome: NSView {
         addressContents.translatesAutoresizingMaskIntoConstraints = false
         address.addSubview(addressContents)
 
-        for view in [toolbar, island] {
+        for view in [island, header] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(toolbar)
         for view in (showsNavigation ? [nav, address, open] : [address, open]) as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             toolbar.addSubview(view)
         }
         body.translatesAutoresizingMaskIntoConstraints = false
         island.addSubview(body)
-        let pageTop = island.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset)
-        self.pageTop = pageTop
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+            toolbar.topAnchor.constraint(equalTo: header.topAnchor, constant: 5),
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 80),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             toolbar.heightAnchor.constraint(equalToConstant: 32),
@@ -374,7 +417,7 @@ private final class QuickPeekResultChrome: NSView {
             open.heightAnchor.constraint(equalToConstant: 30),
             open.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             open.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-            pageTop,
+            island.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset),
             island.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
             island.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
             island.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset),
@@ -397,13 +440,12 @@ private final class QuickPeekResultChrome: NSView {
     }
 
     func resetHeader() {
-        setHeaderVisible(false)
+        hoverTask?.cancel()
+        pendingHeader = nil
+        setHeaderVisible(false, animated: false)
     }
 
-    func prepareHeader() {
-        toolbar.isHidden = true
-        layoutWindowControls()
-    }
+    func prepareHeader() { resetHeader() }
 
     override func layout() {
         super.layout()
@@ -421,37 +463,83 @@ private final class QuickPeekResultChrome: NSView {
 
     override func mouseEntered(with event: NSEvent) { updateHeader(at: event.locationInWindow) }
     override func mouseMoved(with event: NSEvent) { updateHeader(at: event.locationInWindow) }
-    override func mouseExited(with event: NSEvent) { setHeaderVisible(false) }
+    override func mouseExited(with event: NSEvent) { requestHeader(false) }
 
     private func updateHeader(at point: NSPoint) {
         let location = convert(point, from: nil)
-        let revealDepth = headerVisible ? Self.headerHeight + 7 : 12
-        setHeaderVisible(bounds.contains(location) && bounds.maxY - location.y <= revealDepth)
+        let depth: CGFloat = headerVisible ? Self.headerHeight + 15 : 13
+        requestHeader(bounds.contains(location) && bounds.maxY - location.y <= depth)
     }
 
-    private func setHeaderVisible(_ visible: Bool) {
+    private func requestHeader(_ visible: Bool) {
+        guard pendingHeader != visible else { return }
+        hoverTask?.cancel()
+        pendingHeader = nil
         guard visible != headerVisible else { return }
-        headerVisible = visible
-        toolbar.isHidden = !visible
-        layoutWindowControls()
-        pageTop?.constant = visible ? Self.headerHeight : Self.inset
-        guard BrowserMotion.enabled(for: self) else { layoutSubtreeIfNeeded(); return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = visible ? 0.22 : 0.17
-            context.timingFunction = BrowserMotion.timing
-            context.allowsImplicitAnimation = true
-            layoutSubtreeIfNeeded()
+        pendingHeader = visible
+        hoverTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(visible ? 90 : 150))
+            guard let self, !Task.isCancelled else { return }
+            self.pendingHeader = nil
+            self.setHeaderVisible(visible)
         }
-        if visible { BrowserMotion.fadeIn(toolbar, offset: 4) }
+    }
+
+    private var windowControls: [NSButton] {
+        [.closeButton, .miniaturizeButton, .zoomButton].compactMap { window?.standardWindowButton($0) }
+    }
+
+    private func setHeaderVisible(_ visible: Bool, animated: Bool = true) {
+        if animated && visible == headerVisible { return }
+        headerVisible = visible
+        let controls = windowControls
+        let oldOpacity = header.layer?.presentation()?.opacity ?? header.layer?.opacity ?? 0
+        header.layer?.removeAllAnimations()
+        header.alphaValue = visible ? 1 : 0
+
+        guard animated, BrowserMotion.enabled(for: self) else {
+            header.isHidden = !visible
+            for control in controls {
+                control.alphaValue = header.alphaValue
+                control.isHidden = !visible
+            }
+            layoutWindowControls()
+            return
+        }
+        if visible {
+            header.isHidden = false
+            for control in controls { control.isHidden = false }
+            layoutSubtreeIfNeeded()
+            layoutWindowControls()
+        }
+        let duration: TimeInterval = visible ? 0.24 : 0.19
+        if let layer = header.layer {
+            BrowserMotion.animate(layer, keyPath: "opacity", from: oldOpacity, to: visible ? 1 : 0, duration: duration)
+            BrowserMotion.animate(layer, keyPath: "transform.translation.y", from: visible ? 8 : 0,
+                                  to: visible ? 0 : 8, duration: duration)
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = BrowserMotion.timing
+            for control in controls { control.animator().alphaValue = visible ? 1 : 0 }
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.headerVisible == visible else { return }
+                if visible {
+                    self.layoutWindowControls()
+                    return
+                }
+                self.header.isHidden = true
+                self.windowControls.forEach { $0.isHidden = true }
+            }
+        }
     }
 
     private func layoutWindowControls() {
-        guard let window else { return }
+        guard headerVisible else { return }
         let center = toolbar.convert(NSPoint(x: toolbar.bounds.midX, y: toolbar.bounds.midY), to: nil)
-        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(type), let container = button.superview else { continue }
-            button.isHidden = !headerVisible
-            guard headerVisible else { continue }
+        for button in windowControls {
+            guard let container = button.superview else { continue }
             let y = container.convert(center, from: nil).y - button.frame.height / 2
             if abs(button.frame.minY - y) > 0.1 {
                 button.setFrameOrigin(NSPoint(x: button.frame.minX, y: y))
@@ -479,6 +567,8 @@ private final class QuickPeekResultChrome: NSView {
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = Chrome.frame.cgColor
+            header.layer?.backgroundColor = Chrome.frame.cgColor
+            header.layer?.borderColor = NSColor.separatorColor.cgColor
             address.layer?.backgroundColor = Chrome.card.cgColor
             address.layer?.borderColor = NSColor.separatorColor.cgColor
             island.layer?.backgroundColor = Chrome.page.cgColor

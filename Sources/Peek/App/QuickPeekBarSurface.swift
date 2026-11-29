@@ -1,22 +1,22 @@
 import AppKit
 import QuartzCore
 
-/// Keep the text field at its final size while the background grows out of the notch.
+/// The black capsule grows from the middle while the search field stays at its readable size.
 final class QuickPeekBarSurface: NSView {
-    static let height: CGFloat = 54
+    static let height: CGFloat = 62
+    static let dismissalDuration: TimeInterval = 0.20
+
     let controls = NSView()
-    private let shell = CAGradientLayer()
-    private var barRect: NSRect { NSRect(x: 0, y: 0, width: bounds.width, height: Self.height - 7) }
+    private let shell = CALayer()
+    private var barRect: NSRect { NSRect(x: 0, y: 0, width: bounds.width, height: 52) }
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        shell.colors = [NSColor(white: 0.14, alpha: 1).cgColor, NSColor(white: 0.045, alpha: 1).cgColor]
-        shell.startPoint = CGPoint(x: 0.35, y: 1)
-        shell.endPoint = CGPoint(x: 0.6, y: 0)
+        shell.backgroundColor = NSColor.black.cgColor
         shell.cornerCurve = .continuous
-        shell.cornerRadius = 16
-        shell.borderColor = NSColor(white: 1, alpha: 0.22).cgColor
+        shell.cornerRadius = 24
+        shell.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
         shell.borderWidth = 1
         layer?.addSublayer(shell)
         controls.wantsLayer = true
@@ -34,44 +34,56 @@ final class QuickPeekBarSurface: NSView {
         controls.frame = barRect
     }
 
-    func morph(from point: NSPoint, opening: Bool) {
+    func morph(opening: Bool) {
+        guard let content = controls.layer else { return }
         let current = shell.presentation()
         let currentBounds = current?.bounds ?? shell.bounds
         let currentPosition = current?.position ?? shell.position
         let currentRadius = current?.cornerRadius ?? shell.cornerRadius
         let currentOpacity = current?.opacity ?? shell.opacity
+        let contentOpacity = content.presentation()?.opacity ?? content.opacity
+        let reversing = shell.animation(forKey: "position") != nil
         shell.removeAllAnimations()
-        guard let contentLayer = controls.layer else { return }
-        let visibleContent = contentLayer.presentation()?.opacity ?? contentLayer.opacity
-        contentLayer.removeAllAnimations()
+        content.removeAllAnimations()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shell.opacity = opening ? 1 : 0
-        contentLayer.opacity = opening ? 1 : 0
+        content.opacity = opening ? 1 : 0
         CATransaction.commit()
         guard BrowserMotion.enabled(for: self) else { return }
 
-        let seedBounds = CGRect(x: 0, y: 0, width: 44, height: 8)
-        let duration = opening ? 0.34 : 0.16
-        BrowserMotion.animate(shell, keyPath: "bounds", from: opening ? seedBounds : currentBounds,
-                              to: opening ? shell.bounds : seedBounds, duration: duration)
-        BrowserMotion.animate(shell, keyPath: "position", from: opening ? point : currentPosition,
-                              to: opening ? shell.position : point, duration: duration)
-        BrowserMotion.animate(shell, keyPath: "cornerRadius", from: opening ? 4 : currentRadius,
-                              to: opening ? shell.cornerRadius : 4, duration: duration)
-        BrowserMotion.animate(shell, keyPath: "opacity", from: opening ? 0.8 : currentOpacity,
-                              to: opening ? 1 : 0, duration: duration)
+        let seed = CGRect(x: 0, y: 0, width: min(116, barRect.width), height: 20)
+        let source = CGPoint(x: bounds.midX, y: bounds.maxY - 10)
         if opening {
-            let reveal = CAKeyframeAnimation(keyPath: "opacity")
-            reveal.values = [0, 0, 1]
-            reveal.keyTimes = [0, 0.22, 1]
-            reveal.timingFunctions = [BrowserMotion.timing, BrowserMotion.timing]
-            reveal.duration = 0.25
-            contentLayer.add(reveal, forKey: "opacity")
-            BrowserMotion.animate(contentLayer, keyPath: "transform.translation.y", from: 5, to: 0, duration: 0.26)
+            let timing = CAMediaTimingFunction(controlPoints: 0.24, 0.82, 0.24, 1)
+            let keys: [NSNumber] = [0, 0.74, 1]
+            let overshoot = CGPoint(x: shell.position.x, y: shell.position.y - 2)
+            keyframes(shell, "bounds", [reversing ? currentBounds : seed, shell.bounds, shell.bounds], keys, timing, 0.36)
+            keyframes(shell, "position", [reversing ? currentPosition : source, overshoot, shell.position], keys, timing, 0.36)
+            keyframes(shell, "cornerRadius", [reversing ? currentRadius : 10, 24, 24], keys, timing, 0.36)
+            keyframes(shell, "opacity", [reversing ? currentOpacity : 0.32, 1, 1], [0, 0.38, 1], timing, 0.36)
+            keyframes(content, "opacity", [reversing ? contentOpacity : 0, 0.15, 1], [0, 0.45, 1], timing, 0.30)
+            BrowserMotion.animate(content, keyPath: "transform.translation.y", from: 7, to: 0, duration: 0.34)
         } else {
-            BrowserMotion.animate(contentLayer, keyPath: "opacity", from: visibleContent, to: 0, duration: 0.09)
+            let timing = CAMediaTimingFunction(controlPoints: 0.55, 0.08, 0.72, 0.35)
+            let keys: [NSNumber] = [0, 1]
+            let duration = Self.dismissalDuration
+            keyframes(shell, "bounds", [currentBounds, seed], keys, timing, duration)
+            keyframes(shell, "position", [currentPosition, source], keys, timing, duration)
+            keyframes(shell, "cornerRadius", [currentRadius, 10], keys, timing, duration)
+            keyframes(shell, "opacity", [currentOpacity, currentOpacity, 0], [0, 0.4, 1], timing, duration)
+            keyframes(content, "opacity", [contentOpacity, 0], keys, timing, 0.11)
         }
+    }
+
+    private func keyframes(_ layer: CALayer, _ key: String, _ values: [Any], _ times: [NSNumber],
+                           _ timing: CAMediaTimingFunction, _ duration: TimeInterval) {
+        let animation = CAKeyframeAnimation(keyPath: key)
+        animation.values = values
+        animation.keyTimes = times
+        animation.timingFunctions = Array(repeating: timing, count: values.count - 1)
+        animation.duration = duration
+        layer.add(animation, forKey: key)
     }
 }

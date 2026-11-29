@@ -26,31 +26,37 @@ final class QuickPeekDockHandle {
 
     init(target: AnyObject, action: Selector) {
         window.isOpaque = false
+        window.hasShadow = false
         window.backgroundColor = .clear
-        window.level = .floating
+        // Cover the system window's hairline in the small overlap where the grip joins the frame.
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.animationBehavior = .none
+        button.cornerRadius = 8
+        button.contentTintColor = .secondaryLabelColor
         button.target = target
         button.action = action
         window.contentView = button
     }
 
-    func place(at edge: QuickPeekEdge, of panel: NSRect, in screen: NSRect, tucked: Bool) {
+    func place(at edge: QuickPeekEdge, of panel: NSRect, in screen: NSRect, tucked: Bool, inMotion: Bool = false) {
         let size = NSSize(width: 24, height: 64)
         let x: CGFloat
         switch (edge, tucked) {
         case (.left, true): x = screen.minX
         case (.right, true): x = screen.maxX - size.width
-        case (.left, false): x = panel.maxX - 1
-        case (.right, false): x = panel.minX - size.width + 1
+        case (.left, false): x = panel.maxX - 3
+        case (.right, false): x = panel.minX - size.width + 3
         }
         let y = min(max(panel.midY - size.height / 2, screen.minY + 8), screen.maxY - size.height - 8)
         let pointsRight = (edge == .right) != tucked
-        button.configure(edge: edge, pointsRight: pointsRight, tucked: tucked)
-        window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+        if !inMotion { button.configure(edge: edge, pointsRight: pointsRight, tucked: tucked) }
+        let clampedX = max(screen.minX, min(x, screen.maxX - size.width))
+        let frame = NSRect(origin: NSPoint(x: clampedX, y: y), size: size)
+        if window.frame != frame { window.setFrame(frame, display: true) }
         if !window.isVisible { window.orderFrontRegardless() }
     }
 
@@ -58,35 +64,54 @@ final class QuickPeekDockHandle {
 }
 
 private final class QuickPeekHandleButton: HoverButton {
+    private var edge: QuickPeekEdge = .right
+    private var pointsRight = false
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func configure(edge: QuickPeekEdge, pointsRight: Bool, tucked: Bool) {
-        layer?.cornerRadius = 11
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        layer?.maskedCorners = edge == .right
-            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-            : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        cornerRadius = 0
-        layer?.borderWidth = 0.5
-        viewDidChangeEffectiveAppearance()
+        if self.edge != edge { self.edge = edge; needsDisplay = true }
         let title = tucked ? "Show Quick Peek" : "Hide Quick Peek"
         if toolTip != title || self.pointsRight != pointsRight {
             self.pointsRight = pointsRight
             let icon: HugeIcon = pointsRight ? .forward : .back
-            image = icon.image(size: 14, label: title)
+            image = icon.image(size: 13, stroke: 1.6, label: title)
             setAccessibilityLabel(title)
             toolTip = title
             window?.title = title
         }
     }
 
-    private var pointsRight = false
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0, dy: 1)
+        let seam = edge == .right ? rect.maxX : rect.minX
+        let outside = edge == .right ? rect.minX + 0.5 : rect.maxX - 0.5
+        let radius: CGFloat = 11
+        let shoulder = outside + edge.outward * radius
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: seam, y: rect.minY))
+        path.line(to: NSPoint(x: shoulder, y: rect.minY))
+        path.curve(to: NSPoint(x: outside, y: rect.minY + radius),
+                   controlPoint1: NSPoint(x: outside + edge.outward * 3, y: rect.minY),
+                   controlPoint2: NSPoint(x: outside, y: rect.minY + 3))
+        path.line(to: NSPoint(x: outside, y: rect.maxY - radius))
+        path.curve(to: NSPoint(x: shoulder, y: rect.maxY),
+                   controlPoint1: NSPoint(x: outside, y: rect.maxY - 3),
+                   controlPoint2: NSPoint(x: outside + edge.outward * 3, y: rect.maxY))
+        path.line(to: NSPoint(x: seam, y: rect.maxY))
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            Chrome.frame.setFill()
+            path.fill()
+            NSColor.labelColor.withAlphaComponent(0.10).setStroke()
+            path.lineWidth = 0.5
+            path.stroke() // Leave the edge shared with the window open.
+        }
+        super.draw(dirtyRect)
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = resolve(Chrome.card).cgColor
-        layer?.borderColor = resolve(.separatorColor).cgColor
-        contentTintColor = .labelColor
+        contentTintColor = .tertiaryLabelColor
+        needsDisplay = true
     }
 }
