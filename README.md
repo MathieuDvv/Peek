@@ -60,6 +60,8 @@ The script builds and signs a local app bundle, including the layered Liquid Gla
 | Move a Quick Peek result or Little Peek page into a tab | `⌘O` |
 | Clean up unpinned tabs | `⇧⌘K` |
 
+`⌘Q` closes the browser windows and keeps Quick Peek available from its shortcut and the macOS menu bar. Choose **Reopen Peek** in the menu-bar menu to restore the browser session, or **Quit Peek Completely** to exit.
+
 Use `/summarize`, `/tldr`, `/keypoints`, `/explain`, `/translate`, `/compare`, or `/reply` in Chat for common tasks.
 
 ## Compatibility notes

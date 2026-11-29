@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let spacesMenu = NSMenu(title: "Spaces")
     private var pendingOpenURLs: [URL] = []
     private var launched = false
+    private var quickPeekOnly = false
+    private var quickPeekStatusItem: NSStatusItem?
 
     var current: BrowserWindowController? {
         (NSApp.keyWindow?.windowController as? BrowserWindowController)
@@ -79,7 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag && windows.isEmpty { newWindow(nil) }
+        if quickPeekOnly { reopenBrowser(nil) }
+        else if !flag && windows.isEmpty { newWindow(nil) }
         return true
     }
 
@@ -95,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             remaining = urls.filter(\.isFileURL)
             if remaining.isEmpty { NSApp.activate(); return }
         }
+        restoreBrowserIfNeeded()
         let w = current.flatMap { $0.isPrivateWindow ? nil : $0 } ?? makeWindow(saved: nil, blank: false)
         for u in remaining { w.openTab(url: u) }
         w.showWindow(nil)
@@ -116,6 +120,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showCommandBar(_ sender: Any?) { current?.showCommandBar() }
     @objc func showQuickPeek(_ sender: Any?) { QuickPeek.shared.toggle() }
 
+    // MARK: Quick Peek in the menu bar
+
+    @objc func quitBrowser(_ sender: Any?) {
+        guard !quickPeekOnly else { return }
+        saveSession()
+        History.flush()
+        quickPeekOnly = true
+        for controller in windows { controller.window?.close() }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = .newTabMark ?? NSImage(systemSymbolName: "sparkle", accessibilityDescription: nil)
+        item.button?.setAccessibilityLabel("Quick Peek")
+        item.button?.toolTip = "Quick Peek"
+        let menu = NSMenu()
+        menu.addItem(self.item("Quick Peek…", #selector(showQuickPeek(_:)), ""))
+        menu.addItem(self.item("Reopen Peek", #selector(reopenBrowser(_:)), ""))
+        menu.addItem(.separator())
+        menu.addItem(self.item("Quit Peek Completely", #selector(quitCompletely(_:)), ""))
+        item.menu = menu
+        quickPeekStatusItem = item
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    @objc func quitCompletely(_ sender: Any?) { NSApp.terminate(nil) }
+
+    @objc func reopenBrowser(_ sender: Any?) {
+        restoreBrowserIfNeeded()
+        if let browser = current { browser.showWindow(nil) }
+        else { newWindow(nil) }
+        NSApp.activate()
+    }
+
+    private func restoreBrowserIfNeeded() {
+        guard quickPeekOnly else { return }
+        NSApp.setActivationPolicy(.regular)
+        // Keep the saved session intact as the individual windows restore.
+        restoreSession()
+        quickPeekOnly = false
+        if let item = quickPeekStatusItem { NSStatusBar.system.removeStatusItem(item) }
+        quickPeekStatusItem = nil
+    }
+
     // MARK: Windows
 
     @discardableResult
@@ -134,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The window links and new tabs go to: the current one, but never a private window unless it's in front.
     var browsingWindow: BrowserWindowController {
+        restoreBrowserIfNeeded()
         if let c = current, !c.isPrivateWindow || NSApp.keyWindow === c.window { return c }
         return windows.last(where: { !$0.isPrivateWindow }) ?? makeWindow(saved: nil)
     }
@@ -186,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func windowClosed(_ w: BrowserWindowController) {
         let wasPrimary = windows.first(where: { !$0.isPrivateWindow }) === w
         windows.removeAll { $0 === w }
-        if wasPrimary && !terminating { windows.first(where: { !$0.isPrivateWindow })?.syncPinnedTabs() }
+        if wasPrimary && !terminating && !quickPeekOnly { windows.first(where: { !$0.isPrivateWindow })?.syncPinnedTabs() }
         if !terminating { saveSession() }
     }
 
@@ -204,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func saveSession() {
+        guard !quickPeekOnly else { return }
         // Private windows leave nothing behind.
         let data = try? JSONEncoder().encode(windows.filter { !$0.isPrivateWindow }.map(\.saved))
         try? data?.write(to: sessionURL, options: .atomic)
@@ -514,7 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthers)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Peek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(item("Quit Peek", #selector(quitBrowser(_:)), "q"))
+        appMenu.addItem(item("Quit Peek Completely", #selector(quitCompletely(_:)), ""))
 
         let file = NSMenu(title: "File")
         file.addItem(item("New Tab", #selector(newTab(_:)), "t"))

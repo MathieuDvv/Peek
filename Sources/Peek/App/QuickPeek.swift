@@ -194,7 +194,9 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let font = field.font ?? .systemFont(ofSize: 15, weight: .medium)
         let visibleText = text.isEmpty ? field.placeholderAttributedString?.string ?? "" : text
         promptWidth?.constant = ceil((visibleText as NSString).size(withAttributes: [.font: font]).width) + 6
-        send.isEnabled = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasPrompt = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        mode.isHidden = !hasPrompt
+        send.isEnabled = hasPrompt
 
         let ask = asksChat
         guard previousMode != ask else { return }

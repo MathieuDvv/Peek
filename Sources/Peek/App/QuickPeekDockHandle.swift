@@ -44,11 +44,9 @@ final class QuickPeekDockHandle {
     func place(at edge: QuickPeekEdge, of panel: NSRect, in screen: NSRect, tucked: Bool, inMotion: Bool = false) {
         let size = NSSize(width: 24, height: 64)
         let x: CGFloat
-        switch (edge, tucked) {
-        case (.left, true): x = screen.minX
-        case (.right, true): x = screen.maxX - size.width
-        case (.left, false): x = panel.maxX - 3
-        case (.right, false): x = panel.minX - size.width + 3
+        switch edge {
+        case .left: x = panel.maxX - 3
+        case .right: x = panel.minX - size.width + 3
         }
         let y = min(max(panel.midY - size.height / 2, screen.minY + 8), screen.maxY - size.height - 8)
         let pointsRight = (edge == .right) != tucked

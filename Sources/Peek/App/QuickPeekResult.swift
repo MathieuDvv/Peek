@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import QuartzCore
 
 /// A floating Search or Ask result that can move into the browser without reloading.
 final class QuickPeekResult: NSObject, NSWindowDelegate {
@@ -16,6 +17,7 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     private var transitioning = false
     private var closed = false
     private var slide: Task<Void, Never>?
+    private var expandedFrame: NSRect?
 
     init(query: String, ask: Bool) {
         self.query = query
@@ -26,6 +28,12 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        let toolbar = NSToolbar(identifier: "QuickPeekToolbar")
+        toolbar.allowsUserCustomization = false
+        panel.toolbar = toolbar
+        panel.toolbarStyle = .unifiedCompact
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.hidesOnDeactivate = false
@@ -143,7 +151,7 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
             panel.setFrame(frame.offsetBy(dx: min(130, width * 0.27), dy: 0), display: true)
             panel.alphaValue = 0
             panel.makeKeyAndOrderFront(nil)
-            animatePanel(to: frame, alpha: 1, duration: 0.40, completion: finishShowing)
+            animatePanel(to: frame, duration: 0.40, fadeIn: true, completion: finishShowing)
             BrowserMotion.fadeIn(chrome.island, from: 0.24, offset: 8)
         }
         if let answer {
@@ -169,30 +177,33 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     @objc private func toggleDock() {
         guard let edge, !closed, !transitioning, let screen = dockHandle.screen ?? panel.screen else { return }
         let visible = screen.visibleFrame
-        let width = min(panel.frame.width, visible.width - 32)
-        let height = min(panel.frame.height, visible.height - 16)
-        let frame = NSRect(x: edge.windowX(width: width, in: visible),
-                           y: max(visible.minY + 8, min(visible.maxY - height - 8, panel.frame.minY)),
-                           width: width, height: height)
-        let travel = edge.outward * (width + 8)
+        chrome.resetHeader()
+        transitioning = true
 
-        if tucked {
+        if tucked, let previous = expandedFrame {
+            let width = min(previous.width, visible.width - 32)
+            let height = min(previous.height, visible.height - 16)
+            let frame = NSRect(x: edge.windowX(width: width, in: visible),
+                               y: max(visible.minY + 8, min(visible.maxY - height - 8, previous.minY)),
+                               width: width, height: height)
             tucked = false
-            transitioning = true
-            chrome.resetHeader()
-            panel.setFrame(frame.offsetBy(dx: travel, dy: 0), display: true)
-            panel.alphaValue = 0
+            panel.ignoresMouseEvents = false
+            panel.acceptsKey = true
             panel.makeKeyAndOrderFront(nil)
-            animatePanel(to: frame, alpha: 1, duration: 0.48, follow: (edge, visible), completion: finishShowing)
+            animatePanel(to: frame, duration: 0.40, follow: (edge, visible), completion: finishShowing)
         } else {
+            expandedFrame = panel.frame
+            let strip: CGFloat = 14
+            let x = edge == .right ? visible.maxX - strip : visible.minX + strip - panel.frame.width
+            let frame = NSRect(x: x, y: panel.frame.minY, width: panel.frame.width, height: panel.frame.height)
             tucked = true
-            transitioning = true
-            chrome.resetHeader()
-            let initial = panel.frame
-            animatePanel(to: initial.offsetBy(dx: travel, dy: 0), alpha: 0, duration: 0.36, follow: (edge, visible)) { [weak self] in
+            panel.allowOffscreenFrame = true
+            panel.ignoresMouseEvents = true
+            panel.acceptsKey = false
+            if panel.isKeyWindow { panel.resignKey() }
+            panel.hasShadow = false
+            animatePanel(to: frame, duration: 0.36, follow: (edge, visible), tucking: true) { [weak self] in
                 guard let self, !self.closed else { return }
-                self.panel.orderOut(nil)
-                self.panel.setFrame(frame, display: false)
                 self.dockHandle.place(at: edge, of: frame, in: visible, tucked: true)
                 self.transitioning = false
             }
@@ -202,48 +213,50 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     private func finishShowing() {
         guard !closed else { return }
         transitioning = false
+        panel.allowOffscreenFrame = false
+        chrome.clipToScreen(nil)
+        panel.hasShadow = true
         refreshDock()
     }
 
-    private func animatePanel(to frame: NSRect, alpha: CGFloat, duration: TimeInterval,
-                              follow: (edge: QuickPeekEdge, screen: NSRect)? = nil,
+    private func animatePanel(to frame: NSRect, duration: TimeInterval, fadeIn: Bool = false,
+                              follow: (edge: QuickPeekEdge, screen: NSRect)? = nil, tucking: Bool = false,
                               completion: @escaping @MainActor () -> Void) {
         slide?.cancel()
+        let start = panel.frame
+        func apply(_ position: NSPoint, progress: Double) {
+            panel.setFrameOrigin(position)
+            if fadeIn { panel.alphaValue = min(1, progress * 1.5) }
+            if let follow {
+                let moving = NSRect(origin: position, size: start.size)
+                let clip = moving.intersection(follow.screen)
+                chrome.clipToScreen(clip == moving ? nil : clip.offsetBy(dx: -moving.minX, dy: -moving.minY))
+                dockHandle.place(at: follow.edge, of: moving, in: follow.screen, tucked: false, inMotion: true)
+            }
+        }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
-            panel.alphaValue = alpha
+            apply(frame.origin, progress: 1)
             completion()
             return
         }
-        let start = panel.frame
-        let startAlpha = panel.alphaValue
-        let clock = ContinuousClock()
-        let began = clock.now
+        let began = ContinuousClock.now
         slide = Task { [weak self] in
             guard let self else { return }
             let finish = began.advanced(by: .seconds(duration))
             while !Task.isCancelled {
-                let now = clock.now
+                let now = ContinuousClock.now
                 if now >= finish { break }
                 let elapsed = began.duration(to: now).components
                 let progress = max(0, min(1, (Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18) / duration))
-                let distance = alpha == 0
-                    ? progress * progress * (2 - progress)
-                    : 1 - pow(1 - progress, 3)
-                let position = NSPoint(x: start.minX + (frame.minX - start.minX) * distance,
-                                       y: start.minY + (frame.minY - start.minY) * distance)
-                self.panel.setFrameOrigin(position)
-                let fade = alpha == 0 ? max(0, 1 - distance / 0.82) : min(1, distance * 1.5)
-                self.panel.alphaValue = abs(alpha - startAlpha) * fade + min(alpha, startAlpha)
-                if let follow {
-                    let movingFrame = NSRect(origin: position, size: start.size)
-                    self.dockHandle.place(at: follow.edge, of: movingFrame, in: follow.screen, tucked: false, inMotion: true)
-                }
+                let distance = tucking ? progress * progress * (3 - 2 * progress) : 1 - pow(1 - progress, 3)
+                apply(NSPoint(x: start.minX + (frame.minX - start.minX) * distance,
+                              y: start.minY + (frame.minY - start.minY) * distance), progress: distance)
                 try? await Task.sleep(for: .milliseconds(16))
             }
             guard !Task.isCancelled, !self.closed else { return }
             self.panel.setFrame(frame, display: true)
-            self.panel.alphaValue = alpha
+            apply(frame.origin, progress: 1)
             self.slide = nil
             completion()
         }
@@ -284,7 +297,13 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
 
 final class ResultPanel: NSPanel {
     fileprivate var onCommand: ((String) -> Bool)?
-    override var canBecomeKey: Bool { true }
+    var allowOffscreenFrame = false
+    var acceptsKey = true
+    override var canBecomeKey: Bool { acceptsKey }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        allowOffscreenFrame ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { close() }
 
@@ -304,6 +323,8 @@ private final class QuickPeekResultChrome: NSView {
     let reload = NavBarView.button(.reload, "Reload (⌘R)")
     let open = MetallicButton()
     let island = NSView()
+    private let pageHost = NSView()
+    private let screenMask = CALayer()
     private let header = NSView()
     private let toolbar = NSView()
     private let address = NSView()
@@ -313,6 +334,7 @@ private final class QuickPeekResultChrome: NSView {
     private static let inset: CGFloat = 8
     private static let headerHeight: CGFloat = 47
     private var islandTop: NSLayoutConstraint?
+    private var toolbarCenter: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
     private var headerVisible = false
     private var pendingHeader: Bool?
@@ -322,6 +344,9 @@ private final class QuickPeekResultChrome: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         header.wantsLayer = true
+        pageHost.wantsLayer = true
+        pageHost.layer?.masksToBounds = true
+        screenMask.backgroundColor = NSColor.white.cgColor
         setUpSurface(address, radius: 10)
         setUpSurface(island, radius: 14)
         island.layer?.masksToBounds = true
@@ -360,7 +385,7 @@ private final class QuickPeekResultChrome: NSView {
         addressContents.translatesAutoresizingMaskIntoConstraints = false
         address.addSubview(addressContents)
 
-        for view in [island, header] {
+        for view in [pageHost, header] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -371,15 +396,19 @@ private final class QuickPeekResultChrome: NSView {
             toolbar.addSubview(view)
         }
         body.translatesAutoresizingMaskIntoConstraints = false
+        island.translatesAutoresizingMaskIntoConstraints = false
+        pageHost.addSubview(island)
         island.addSubview(body)
-        let top = island.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset)
+        let top = island.topAnchor.constraint(equalTo: pageHost.topAnchor)
         islandTop = top
+        let center = toolbar.centerYAnchor.constraint(equalTo: header.centerYAnchor)
+        toolbarCenter = center
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
-            toolbar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            center,
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 80),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             toolbar.heightAnchor.constraint(equalToConstant: 32),
@@ -395,9 +424,13 @@ private final class QuickPeekResultChrome: NSView {
             open.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             open.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
             top,
-            island.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            island.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            island.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset),
+            pageHost.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset),
+            pageHost.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            pageHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            pageHost.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset),
+            island.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor),
+            island.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor),
+            island.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
             body.topAnchor.constraint(equalTo: island.topAnchor),
             body.leadingAnchor.constraint(equalTo: island.leadingAnchor),
             body.trailingAnchor.constraint(equalTo: island.trailingAnchor),
@@ -422,9 +455,21 @@ private final class QuickPeekResultChrome: NSView {
 
     func prepareHeader() { resetHeader() }
 
+    func clipToScreen(_ rect: NSRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let rect {
+            screenMask.frame = rect.isNull ? .zero : rect
+            layer?.mask = screenMask
+        } else {
+            layer?.mask = nil
+        }
+        CATransaction.commit()
+    }
+
     override func layout() {
         super.layout()
-        layoutWindowControls()
+        alignToolbarToWindowControls()
     }
 
     override func updateTrackingAreas() {
@@ -467,63 +512,51 @@ private final class QuickPeekResultChrome: NSView {
     private func setHeaderVisible(_ visible: Bool, animated: Bool = true) {
         if animated && visible == headerVisible { return }
         headerVisible = visible
+        alignToolbarToWindowControls()
         let controls = windowControls
-        let oldOpacity = header.layer?.presentation()?.opacity ?? header.layer?.opacity ?? 0
+
+        // Commit the WebKit viewport once. Animate the page's layer inside the fixed clip.
+        let pageLayer = island.layer
+        let previousTop = pageLayer?.presentation()?.frame.maxY ?? island.frame.maxY
+        pageLayer?.removeAnimation(forKey: "transform.translation.y")
+        let previousOpacity = header.layer?.presentation()?.opacity ?? Float(header.alphaValue)
         header.layer?.removeAllAnimations()
         header.alphaValue = visible ? 1 : 0
+        islandTop?.constant = visible ? Self.headerHeight - Self.inset : 0
+        layoutSubtreeIfNeeded()
 
-        let top = visible ? Self.headerHeight : Self.inset
         guard animated, BrowserMotion.enabled(for: self) else {
-            islandTop?.constant = top
-            layoutSubtreeIfNeeded()
             header.isHidden = !visible
-            for control in controls {
-                control.alphaValue = header.alphaValue
-                control.isHidden = !visible
-            }
-            layoutWindowControls()
+            controls.forEach { $0.alphaValue = visible ? 1 : 0 }
             return
         }
-        if visible {
-            header.isHidden = false
-            for control in controls { control.isHidden = false }
-            layoutSubtreeIfNeeded()
-            layoutWindowControls()
-        }
+        if visible { header.isHidden = false }
         let duration: TimeInterval = visible ? 0.24 : 0.19
+        if let pageLayer {
+            BrowserMotion.animate(pageLayer, keyPath: "transform.translation.y", from: previousTop - island.frame.maxY,
+                                  to: 0, duration: duration)
+        }
         if let layer = header.layer {
-            BrowserMotion.animate(layer, keyPath: "opacity", from: oldOpacity, to: visible ? 1 : 0, duration: duration)
+            BrowserMotion.animate(layer, keyPath: "opacity", from: previousOpacity,
+                                  to: visible ? 1 : 0, duration: duration)
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = BrowserMotion.timing
-            context.allowsImplicitAnimation = true
-            islandTop?.constant = top
-            layoutSubtreeIfNeeded()
             for control in controls { control.animator().alphaValue = visible ? 1 : 0 }
         } completionHandler: { [weak self] in
             Task { @MainActor in
-                guard let self, self.headerVisible == visible else { return }
-                if visible {
-                    self.layoutWindowControls()
-                    return
-                }
+                guard let self, !self.headerVisible else { return }
                 self.header.isHidden = true
-                self.windowControls.forEach { $0.isHidden = true }
             }
         }
     }
 
-    private func layoutWindowControls() {
-        guard headerVisible else { return }
-        let center = toolbar.convert(NSPoint(x: toolbar.bounds.midX, y: toolbar.bounds.midY), to: nil)
-        for button in windowControls {
-            guard let container = button.superview else { continue }
-            let y = container.convert(center, from: nil).y - button.frame.height / 2
-            if abs(button.frame.minY - y) > 0.1 {
-                button.setFrameOrigin(NSPoint(x: button.frame.minX, y: y))
-            }
-        }
+    private func alignToolbarToWindowControls() {
+        guard let close = window?.standardWindowButton(.closeButton), close.bounds.height > 0 else { return }
+        let point = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: self)
+        let offset = (bounds.maxY - Self.headerHeight / 2) - point.y
+        if let toolbarCenter, abs(toolbarCenter.constant - offset) > 0.1 { toolbarCenter.constant = offset }
     }
 
     func setTitle(_ text: String, subtitle detail: String?, icon: HugeIcon) {
