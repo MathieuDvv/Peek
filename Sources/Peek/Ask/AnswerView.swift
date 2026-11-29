@@ -55,5 +55,5 @@ final class AnswerView: NSView {
 
     func focus() { composer.focus() }
 
-    func ask(_ question: String, about tab: Tab?) { session.send(question, about: tab) }
+    func ask(_ question: String, about tabs: [Tab]) { session.send(question, about: tabs) }
 }

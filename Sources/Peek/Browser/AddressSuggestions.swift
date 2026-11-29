@@ -237,6 +237,8 @@ final class AddressSuggestions: NSObject, NSTextFieldDelegate {
             guard let owner = target.window else { return }
             owner.select(target)
             owner.showWindow(nil)
+        case .command:
+            break
         }
     }
 

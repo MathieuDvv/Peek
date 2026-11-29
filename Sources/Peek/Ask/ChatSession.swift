@@ -91,20 +91,37 @@ final class ChatSession: NSObject {
     }
 
     /// Sends a question, with the readable text of `tab` attached when given.
-    func send(_ question: String, about tab: Tab?) {
+    func send(_ question: String, about tab: Tab?) { send(question, about: tab.map { [$0] } ?? []) }
+
+    /// Sends a question about several pages at once ("compare these"). Slash commands like /summarize
+    /// expand into a full request; the bubble still shows what was typed.
+    func send(_ question: String, about tabs: [Tab]) {
         guard !question.isEmpty, !isResponding else { return }
         let id = UUID()
         request = id
         historyBeforeRequest = history.count
-        let note = addQuestion(question, note: tab?.title)
+        let pages = tabs.filter { $0.webView.url != nil }
+        let note = addQuestion(question, note: pages.isEmpty ? nil : pages.map(\.title).joined(separator: " · "))
         beginReply()
         streaming = Task { @MainActor [weak self] in
             guard let self else { return }
-            var content = question
-            if let tab, tab.webView.url != nil, let page = await Self.pageContext(of: tab) {
+            var content = ChatPrompts.expand(question, pageCount: pages.count)
+            if !pages.isEmpty {
+                var parts: [String] = []
+                var labels: [String] = []
+                // Share the page-text budget between the pages.
+                let budget = 400_000 / pages.count
+                for tab in pages {
+                    if let page = await Self.pageContext(of: tab, limit: budget) {
+                        parts.append(page.prompt)
+                        labels.append(page.label)
+                    }
+                }
                 guard request == id else { return }
-                content = page.prompt + "\n\n" + question
-                note?.stringValue = page.label
+                if !parts.isEmpty {
+                    content = parts.joined(separator: "\n\n") + "\n\n" + content
+                    note?.stringValue = labels.joined(separator: " · ")
+                }
             }
             guard request == id else { return }
             history.append(.init(role: "user", text: content))
@@ -155,15 +172,14 @@ final class ChatSession: NSObject {
     }
 
     /// The page's readable text, wrapped so ChatGPT treats it as data.
-    static func pageContext(of tab: Tab) async -> (prompt: String, label: String)? {
+    static func pageContext(of tab: Tab, limit: Int = 400_000) async -> (prompt: String, label: String)? {
         let result = try? await tab.webView.evaluateJavaScript(PageScripts.pageText, contentWorld: .defaultClient)
         guard let dict = result as? [String: Any] else { return nil }
         let title = dict["title"] as? String ?? tab.title
         let url = dict["url"] as? String ?? tab.url?.absoluteString ?? ""
         var text = dict["text"] as? String ?? ""
         let selection = (dict["selection"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        // About 100k tokens of page text. Longer pages are cut, and the label says so.
-        let limit = 400_000
+        // About 100k tokens of page text in all. Longer pages are cut, and the label says so.
         var label = title
         if text.count > limit {
             text = String(text.prefix(limit))

@@ -53,9 +53,11 @@ final class TabStripView: NSView {
     private let newTabButton = HoverButton()
     /// Always shown, left of the new tab button.
     let downloads = DownloadsButton()
+    /// The window's Space, shown once there is more than one; click for the Spaces menu.
+    private let spaceButton = HoverButton()
     /// Where tabs must stop: the leftmost of the trailing buttons.
     private var trailingControlsMinX: CGFloat {
-        downloads.frame.minX
+        spaceButton.isHidden ? downloads.frame.minX : spaceButton.frame.minX
     }
 
     /// One point taller than the title bar: the strip overlaps the card's top border so the active
@@ -87,6 +89,16 @@ final class TabStripView: NSView {
         addSubview(newTabButton)
         downloads.tint = .secondaryLabelColor
         addSubview(downloads)
+        spaceButton.imagePosition = .imageLeading
+        spaceButton.imageHugsTitle = true
+        spaceButton.horizontalPadding = 8
+        spaceButton.cornerRadius = 7
+        spaceButton.contentTintColor = .secondaryLabelColor
+        spaceButton.target = self
+        spaceButton.action = #selector(showSpaces)
+        spaceButton.toolTip = "Spaces (⌃1–⌃9)"
+        addSubview(spaceButton)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshSpace), name: .spacesDidChange, object: nil)
 
     }
 
@@ -99,7 +111,75 @@ final class TabStripView: NSView {
         if event.clickCount == 2 { window?.performZoom(nil) }
     }
 
-    @objc private func newTab() { controller?.newTab() }
+    /// Tabs are down to icons (or some don't fit at all): the new tab button becomes a chevron with a menu.
+    private var isCrowded = false {
+        didSet {
+            guard isCrowded != oldValue else { return }
+            newTabButton.image = (isCrowded ? HugeIcon.chevronDown : .add).image(size: 17, label: isCrowded ? "All Tabs" : "New Tab")
+            newTabButton.toolTip = isCrowded ? "All Tabs" : "New Tab (⌘T)"
+            newTabButton.setAccessibilityLabel(isCrowded ? "All tabs" : "New Tab")
+        }
+    }
+
+    @objc private func newTab() {
+        guard isCrowded, let controller else { controller?.newTab(); return }
+        let menu = NSMenu()
+        let new = menu.addItem(withTitle: "New Tab", action: #selector(menuNewTab), keyEquivalent: "t")
+        new.target = self
+        menu.addItem(.separator())
+        for group in controller.tabGroups {
+            guard let tab = group.first else { continue }
+            let title = group.map(\.title).joined(separator: " · ")
+            let item = NSMenuItem(title: title.count > 60 ? String(title.prefix(59)) + "…" : title,
+                                  action: #selector(menuSelect(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tab
+            item.state = group.contains { $0 === controller.activeTab } ? .on : .off
+            item.image = (tab.isBlank ? NSImage.newTabMark : tab.favicon).map { img in
+                let i = img.copy() as! NSImage
+                i.size = NSSize(width: 16, height: 16)
+                return i
+            }
+            if tab.isAsleep { item.toolTip = "Sleeping" }
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        if let active = controller.activeTab {
+            let right = menu.addItem(withTitle: "Close Tabs to the Right", action: #selector(menuCloseRight), keyEquivalent: "")
+            right.target = self
+            right.representedObject = active
+        }
+        let others = menu.addItem(withTitle: "Close Other Unpinned Tabs", action: #selector(menuCloseOthers), keyEquivalent: "")
+        others.target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: newTabButton.bounds.height + 4), in: newTabButton)
+    }
+
+    @objc func refreshSpace() {
+        let multiple = Spaces.all.count > 1 && controller?.isPrivateWindow == false
+        spaceButton.isHidden = !multiple
+        if multiple, let name = controller?.currentSpace?.name {
+            spaceButton.image = HugeIcon.spaces.image(size: 14, stroke: 1.6)
+            spaceButton.attributedTitle = NSAttributedString(string: " " + name, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+            spaceButton.setAccessibilityLabel("Space: \(name)")
+        }
+        needsLayout = true
+    }
+
+    @objc private func showSpaces() {
+        guard let controller else { return }
+        controller.spacesMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: spaceButton.bounds.height + 4), in: spaceButton)
+    }
+
+    @objc private func menuNewTab() { controller?.newTab() }
+    @objc private func menuSelect(_ item: NSMenuItem) {
+        if let tab = item.representedObject as? Tab { controller?.selectTabGroup(containing: tab) }
+    }
+    @objc private func menuCloseRight(_ item: NSMenuItem) {
+        if let tab = item.representedObject as? Tab { controller?.closeTabs(rightOf: tab) }
+    }
+    @objc private func menuCloseOthers() { controller?.closeUnpinnedTabs(except: controller?.activeTab) }
 
     override func draw(_ dirtyRect: NSRect) {
         // The pinned group needs more fill in dark mode to read as a shape against the dark frame.
@@ -170,7 +250,7 @@ final class TabStripView: NSView {
     func canMoveWindow(at pointInWindow: NSPoint) -> Bool {
         let point = convert(pointInWindow, from: nil)
         return bounds.contains(point) && point.x >= leadingInset && !newTabButton.frame.contains(point)
-            && !downloads.frame.contains(point)
+            && !downloads.frame.contains(point) && (spaceButton.isHidden || !spaceButton.frame.contains(point))
             && !items.values.contains { $0.containsBody(at: point) }
     }
 
@@ -245,13 +325,30 @@ final class TabStripView: NSView {
         newTabButton.frame = NSRect(x: bounds.width - Chrome.inset - 8 - plus, y: top + TabItemView.contentMid(h) - 14,
                                     width: plus, height: 28)
         downloads.frame = newTabButton.frame.offsetBy(dx: -(plus + 4), dy: 0)
+        if !spaceButton.isHidden {
+            let w = min(140, ceil(spaceButton.intrinsicContentSize.width))
+            spaceButton.frame = NSRect(x: downloads.frame.minX - 6 - w, y: downloads.frame.minY, width: w, height: 28)
+        }
         let available = trailingControlsMinX - 8 - x
-        let count = CGFloat(max(regular.count, 1))
+        // When even icon-sized tabs don't fit, the ones that don't are hidden (they stay in the chevron's
+        // menu); the active tab always keeps a slot.
+        let minWidth: CGFloat = 44
+        let fitting = max(1, Int((available + gap) / (minWidth + gap)))
+        var shown = regular
+        if regular.count > fitting {
+            shown = Array(regular.prefix(fitting))
+            if let active = regular.first(where: \.isActive), !shown.contains(where: { $0 === active }) {
+                shown[shown.count - 1] = active
+            }
+        }
+        for tab in regular { tab.isHidden = !shown.contains { $0 === tab } }
+        let count = CGFloat(max(shown.count, 1))
         let usable = available - gap * (count - 1)
-        let splitCount = CGFloat(regular.filter { $0.splitTabs != nil }.count)
+        let splitCount = CGFloat(shown.filter { $0.splitTabs != nil }.count)
         let splitWidth = max(120, min(190, usable / count))
-        let standardWidth = max(44, min(190, (usable - splitCount * splitWidth) / max(1, count - splitCount)))
-        for tab in regular {
+        let standardWidth = max(minWidth, min(190, (usable - splitCount * splitWidth) / max(1, count - splitCount)))
+        isCrowded = shown.count < regular.count || (standardWidth < 76 && CGFloat(regular.count) > splitCount)
+        for tab in shown {
             let width = tab.splitTabs == nil ? standardWidth : splitWidth
             place(tab, at: NSRect(x: x - f, y: top, width: width + 2 * f, height: h))
             x += width + gap
@@ -283,6 +380,8 @@ final class TabItemView: NSView {
     private let closeButton = HoverButton()
     private let leftPaneClose = HoverButton()
     private let rightPaneClose = HoverButton()
+    /// Shows when the tab plays sound (or is muted); click to mute or unmute.
+    private let audioButton = HoverButton()
     private var hovering = false {
         didSet {
             guard hovering != oldValue else { return }
@@ -326,6 +425,11 @@ final class TabItemView: NSView {
             button.cornerRadius = 5
             button.target = self
         }
+        audioButton.cornerRadius = 5
+        audioButton.target = self
+        audioButton.action = #selector(toggleMute)
+        audioButton.isHidden = true
+        addSubview(audioButton)
         closeButton.setAccessibilityLabel("Close tab")
         leftPaneClose.setAccessibilityLabel("Close left split pane")
         rightPaneClose.setAccessibilityLabel("Close right split pane")
@@ -355,8 +459,19 @@ final class TabItemView: NSView {
             icon.image = tab.isBlank ? (.newTabMark ?? HugeIcon.square.image(size: 16))
                 : (tab.favicon ?? HugeIcon.globe.image(size: 16))
             label.stringValue = tab.title
-            toolTip = tab.title
+            toolTip = tab.isAsleep ? "\(tab.title)\nSleeping (reloads when you open it)" : tab.title
         }
+        let audible = splitTabs == nil && (tab.isPlayingAudio || tab.isMuted)
+        audioButton.isHidden = !audible
+        if audible {
+            let label = tab.isMuted ? "Unmute tab" : "Mute tab"
+            audioButton.image = (tab.isMuted ? HugeIcon.volumeOff : .volume).image(size: 13, stroke: 1.8, label: label)
+            audioButton.toolTip = label
+            audioButton.setAccessibilityLabel(label)
+        }
+        // Sleeping tabs read as resting: a dimmer icon and title.
+        icon.alphaValue = tab.isAsleep && !isActive ? 0.5 : 1
+        label.alphaValue = tab.isAsleep && !isActive ? 0.65 : 1
         refreshColors()
         updateClose()
         needsDisplay = true
@@ -385,7 +500,7 @@ final class TabItemView: NSView {
             label.textColor = text
             rightLabel.textColor = text
             icon.contentTintColor = tab.isBlank && splitTabs == nil ? text.withAlphaComponent(0.7) : text
-            for button in [closeButton, leftPaneClose, rightPaneClose] {
+            for button in [closeButton, leftPaneClose, rightPaneClose, audioButton] {
                 button.contentTintColor = text.withAlphaComponent(0.85)
                 button.hoverColor = text.withAlphaComponent(0.12)
             }
@@ -482,7 +597,17 @@ final class TabItemView: NSView {
         if icon.layer?.backgroundColor != nil { icon.frame = icon.frame.insetBy(dx: -1.5, dy: -1.5) }
         closeButton.frame = compact ? NSRect(x: b.midX - 9, y: mid - 9, width: 18, height: 18)
                                     : NSRect(x: b.maxX - 24, y: mid - 9, width: 18, height: 18)
-        let right = closeButton.isHidden ? b.maxX - 10 : b.maxX - 28
+        var right = closeButton.isHidden ? b.maxX - 10 : b.maxX - 28
+        if !audioButton.isHidden {
+            if compact {
+                // No room beside the icon: the speaker takes the icon's place.
+                audioButton.frame = NSRect(x: b.midX - 9, y: mid - 9, width: 18, height: 18)
+                icon.isHidden = true
+            } else {
+                audioButton.frame = NSRect(x: right - 18, y: mid - 9, width: 18, height: 18)
+                right -= 20
+            }
+        }
         label.isHidden = compact
         label.frame = NSRect(x: b.minX + 32, y: mid - 8, width: max(0, right - b.minX - 32), height: 16)
     }
@@ -492,7 +617,7 @@ final class TabItemView: NSView {
         let translated = NSPoint(x: point.x - visualOffset, y: point.y)
         let local = convert(translated, from: superview)
         guard !isClosing, body.contains(local), let hit = super.hitTest(translated) else { return nil }
-        return [closeButton, leftPaneClose, rightPaneClose].contains { $0 === hit } ? hit : self
+        return [closeButton, leftPaneClose, rightPaneClose, audioButton].contains { $0 === hit } ? hit : self
     }
 
     func containsBody(at point: NSPoint) -> Bool {
@@ -501,7 +626,7 @@ final class TabItemView: NSView {
 
     func acceptsTabPress(at point: NSPoint) -> Bool {
         let local = convert(NSPoint(x: point.x - visualOffset, y: point.y), from: superview)
-        return body.contains(local) && ![closeButton, leftPaneClose, rightPaneClose].contains {
+        return body.contains(local) && ![closeButton, leftPaneClose, rightPaneClose, audioButton].contains {
             !$0.isHidden && $0.frame.contains(local)
         }
     }
@@ -515,7 +640,13 @@ final class TabItemView: NSView {
         super.updateTrackingAreas()
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        if splitTabs == nil, let bytes = tab.memoryFootprint {
+            let mb = Double(bytes) / 1_048_576
+            toolTip = "\(tab.title)\nMemory: \(mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : String(format: "%.0f MB", mb))"
+        }
+    }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func mouseDown(with event: NSEvent) {
@@ -529,16 +660,30 @@ final class TabItemView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let strip, let start = mouseDownPoint else { return }
         let point = strip.convert(event.locationInWindow, from: nil)
-        guard isDragging || abs(point.x - start.x) >= 5 else { return }
+        guard isDragging || abs(point.x - start.x) >= 5 || point.y - start.y > 24 else { return }
         isDragging = true
+        // Pulled down onto the page: offer to open it side by side.
+        let overPage = point.y > strip.bounds.maxY + 30 && splitTabs == nil && !groupPinned
+            && strip.controller?.activeTab !== tab
+        if overPage != isOverPage {
+            isOverPage = overPage
+            strip.controller?.setDropHint(overPage)
+        }
         strip.drag(tab, centerX: point.x + grabOffset)
     }
+
+    private var isOverPage = false
 
     override func mouseUp(with event: NSEvent) {
         defer { mouseDownPoint = nil; isDragging = false }
         guard mouseDownPoint != nil else { return }
         if isDragging {
             strip?.endDrag()
+            if isOverPage {
+                isOverPage = false
+                strip?.controller?.setDropHint(false)
+                strip?.controller?.dropTabToSplit(tab)
+            }
             AppDelegate.shared.saveSession()
         } else {
             strip?.controller?.selectTabGroup(containing: tab)
@@ -582,7 +727,14 @@ final class TabItemView: NSView {
         }
         m.addItem(.separator())
         m.addItem(withTitle: splitTabs == nil ? "Close Tab" : "Close Split Tab", action: #selector(closeTab), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Close Tabs to the Right", action: #selector(closeRight), keyEquivalent: "").target = self
         m.addItem(withTitle: "Close Other Unpinned Tabs", action: #selector(closeOthers), keyEquivalent: "").target = self
+        if tab.isPlayingAudio || tab.isMuted {
+            m.insertItem(withTitle: tab.isMuted ? "Unmute Tab" : "Mute Tab", action: #selector(toggleMute), keyEquivalent: "", at: 0).target = self
+        }
+        if !tab.isAsleep, tab.canSleep {
+            m.insertItem(withTitle: "Put Tab to Sleep", action: #selector(sleepTab), keyEquivalent: "", at: 0).target = self
+        }
         return m
     }
 
@@ -602,4 +754,10 @@ final class TabItemView: NSView {
         NSPasteboard.general.setString(u.absoluteString, forType: .string)
     }
     @objc private func closeOthers() { strip?.controller?.closeUnpinnedTabs(except: tab) }
+    @objc private func closeRight() { strip?.controller?.closeTabs(rightOf: tab) }
+    @objc private func toggleMute() {
+        tab.toggleMute()
+        refresh()
+    }
+    @objc private func sleepTab() { tab.sleep(force: true) }
 }

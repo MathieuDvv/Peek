@@ -17,6 +17,30 @@ enum Prefs {
         set { d.set(newValue, forKey: "autoCleanHours") }
     }
 
+    /// Tabs not looked at for this many minutes are put to sleep (unloaded until shown). 0 turns it off.
+    static var sleepMinutes: Int {
+        get { d.object(forKey: "sleepMinutes") as? Int ?? 15 }
+        set { d.set(newValue, forKey: "sleepMinutes") }
+    }
+
+    /// Links from other apps open in a small Little Peek window instead of a tab.
+    static var littlePeek: Bool {
+        get { d.object(forKey: "littlePeek") as? Bool ?? true }
+        set { d.set(newValue, forKey: "littlePeek") }
+    }
+
+    /// Quick Peek's shortcut, one of QuickPeek.shortcuts' ids ("off" turns it off).
+    static var quickPeekShortcut: String {
+        get { d.string(forKey: "quickPeekShortcut") ?? "optionShiftSpace" }
+        set { d.set(newValue, forKey: "quickPeekShortcut") }
+    }
+
+    /// With the Chat panel open on a page, summarize each newly opened page automatically.
+    static var summarizeOnOpen: Bool {
+        get { d.object(forKey: "summarizeOnOpen") as? Bool ?? false }
+        set { d.set(newValue, forKey: "summarizeOnOpen") }
+    }
+
     static var blockerEnabled: Bool {
         get { d.object(forKey: "blockerEnabled") as? Bool ?? true }
         set { d.set(newValue, forKey: "blockerEnabled") }

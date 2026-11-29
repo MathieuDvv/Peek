@@ -96,6 +96,12 @@ enum Suggestions {
     private static var index: [Indexed] = []
     private static var indexRevision = -1
 
+    /// Drops the prepared index (rebuilt on the next keystroke), when memory runs low.
+    static func trimCaches() {
+        index = []
+        indexRevision = -1
+    }
+
     private static var indexed: [Indexed] {
         if indexRevision != History.revision {
             indexRevision = History.revision

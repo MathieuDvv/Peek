@@ -6,12 +6,13 @@ enum Browser {
 
     /// Every tab's web view starts from this. Each tab gets its own content controller so the
     /// blocker can be switched off for one site without touching the other tabs.
-    static func makeConfiguration() -> WKWebViewConfiguration {
+    static func makeConfiguration(dataStore: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
-        c.websiteDataStore = .default()
+        c.websiteDataStore = dataStore ?? .default()
         c.webExtensionController = ExtensionManager.shared.controller
         c.userContentController = WKUserContentController()
         HeaderColor.shared.install(in: c.userContentController)
+        AudioMonitor.shared.install(in: c.userContentController)
         PictureInPicture.shared.install(in: c)
         c.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
         c.preferences.isElementFullscreenEnabled = true
@@ -66,9 +67,19 @@ enum Browser {
 final class PeekWebView: WKWebView {
     weak var tab: Tab?
 
+    @objc private func writeWithChat() {
+        guard let tab else { return }
+        WriteWithChat.start(in: tab)
+    }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         guard let tab else { return }
+        // Right-clicking in a text field: let Chat write it.
+        let write = NSMenuItem(title: "Write with Chat…", action: #selector(writeWithChat), keyEquivalent: "")
+        write.target = self
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(write, at: 0)
         let items = ExtensionManager.shared.contextMenuItems(for: tab)
         if !items.isEmpty {
             menu.addItem(.separator())
@@ -78,8 +89,12 @@ final class PeekWebView: WKWebView {
 }
 
 final class Tab: NSObject {
-    let webView: PeekWebView
+    /// Replaced by a fresh one when a sleeping tab wakes, which is what frees the page's memory.
+    private(set) var webView: PeekWebView
     weak var window: BrowserWindowController?
+    /// A private window's own data store (nothing written to disk); nil for the default one.
+    let dataStore: WKWebsiteDataStore?
+    var isPrivate: Bool { dataStore.map { !$0.isPersistent } ?? false }
 
     var isPinned = false
     var pinID: UUID?
@@ -103,11 +118,18 @@ final class Tab: NSObject {
     private var showingErrorPage = false
     private var errorNavigation: WKNavigation?
 
+    /// Asleep: the page was unloaded to free memory and reloads (at the same scroll position) when shown.
+    private(set) var isAsleep = false
+    private var restoreScroll: Double?
+    /// Something in the page is playing sound (reported by the page; Web Audio isn't seen).
+    private(set) var isPlayingAudio = false
+    private(set) var isMuted = false
+
     var url: URL? { webView.url ?? pendingURL }
     var host: String? { url?.host?.lowercased() }
     var isBlank: Bool { !isPeekPage && (url == nil || url?.absoluteString == "about:blank") }
     /// Shows one of Peek's own pages (an answer or Settings) instead of the web view.
-    var isPeekPage: Bool { answer != nil || settingsPage != nil || historyPage != nil }
+    var isPeekPage: Bool { answer != nil || settingsPage != nil || historyPage != nil || readerPage != nil }
 
     /// A real web page (not blank, not an answer page): something Ask can read.
     var isWebPage: Bool { !isPeekPage && webView.url != nil && !isBlank }
@@ -118,8 +140,24 @@ final class Tab: NSObject {
     /// Set while the tab shows History.
     private(set) var historyPage: HistoryView?
 
+    /// Set while the tab shows the page in Reader.
+    private(set) var readerPage: ReaderView?
+
+    /// Shows the current page as Reader: just the article, in clean type.
+    func showReader(_ view: ReaderView) {
+        readerPage = view
+        window?.tabDidChange(self)
+    }
+
+    func hideReader() {
+        guard readerPage != nil else { return }
+        readerPage = nil
+        window?.tabDidChange(self)
+    }
+
     /// Turns this tab into the History page.
     func showHistory(_ view: HistoryView) {
+        readerPage = nil
         answer = nil
         settingsPage = nil
         historyPage = view
@@ -132,6 +170,7 @@ final class Tab: NSObject {
 
     /// Turns this tab into the Settings page.
     func showSettings(_ view: SettingsView) {
+        readerPage = nil
         answer = nil
         historyPage = nil
         settingsPage = view
@@ -151,6 +190,7 @@ final class Tab: NSObject {
         if recentAnswer !== view { recentAnswer?.session.stop() }
         settingsPage = nil
         historyPage = nil
+        readerPage = nil
         answer = view
         recentAnswer = view
         title = view.search.query
@@ -159,10 +199,16 @@ final class Tab: NSObject {
         window?.tabDidChange(self)
     }
 
-    init(configuration: WKWebViewConfiguration? = nil) {
-        let config = configuration ?? Browser.makeConfiguration()
-        webView = PeekWebView(frame: .zero, configuration: config)
+    init(configuration: WKWebViewConfiguration? = nil, dataStore: WKWebsiteDataStore? = nil) {
+        let store = dataStore ?? configuration.flatMap { $0.websiteDataStore.isPersistent ? nil : $0.websiteDataStore }
+        self.dataStore = store
+        webView = PeekWebView(frame: .zero, configuration: configuration ?? Browser.makeConfiguration(dataStore: store))
         super.init()
+        attach(webView)
+        ContentBlocker.shared.prepare(self, for: nil)
+    }
+
+    private func attach(_ webView: PeekWebView) {
         webView.tab = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -170,13 +216,80 @@ final class Tab: NSObject {
         webView.allowsMagnification = true
         webView.isInspectable = true
         webView.underPageBackgroundColor = .windowBackgroundColor
-
         observers = [
             webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.titleChanged() } },
             webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.urlChanged() } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.changed(.loading) } },
         ]
-        ContentBlocker.shared.prepare(self, for: nil)
+    }
+
+    private func detach(_ webView: PeekWebView) {
+        observers.removeAll()
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.tab = nil
+        webView.removeFromSuperview()
+    }
+
+    // MARK: Sleeping
+
+    /// Whether the tab may be put to sleep now: not on screen, not a Peek page, not playing sound or
+    /// floating in Picture in Picture.
+    var canSleep: Bool {
+        !isAsleep && webView.superview == nil && webView.url != nil && !isPeekPage && answer == nil
+            && !isPlayingAudio && !isPictureInPictureActive
+    }
+
+    /// Unloads the page to free its memory, keeping its address, title, icon and scroll position.
+    /// Pages with typed-in text that hasn't been sent are left alone unless `force` (low memory).
+    func sleep(force: Bool = false) {
+        guard canSleep, let url = webView.url else { return }
+        webView.evaluateJavaScript(PageScripts.sleepState, in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.canSleep, self.webView.url == url else { return }
+            let state = (try? result.get()) as? [String: Any]
+            if !force, state?["dirty"] as? Bool == true { return }
+            self.restoreScroll = state?["y"] as? Double
+            self.isAsleep = true
+            self.pendingURL = url
+            self.isPlayingAudio = false
+            let old = self.webView
+            let fresh = PeekWebView(frame: .zero, configuration: Browser.makeConfiguration(dataStore: self.dataStore))
+            fresh.pageZoom = old.pageZoom
+            self.detach(old)
+            self.webView = fresh
+            self.appliedRuleLists = []
+            self.attach(fresh)
+            ContentBlocker.shared.prepare(self, for: url)
+            self.window?.tabDidChange(self)
+        }
+    }
+
+    // MARK: Sound
+
+    func audioChanged(_ playing: Bool) {
+        guard playing != isPlayingAudio else { return }
+        isPlayingAudio = playing
+        changed(.playingAudio)
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        webView.evaluateJavaScript("globalThis.__peekSetMuted?.(\(isMuted))", in: nil, in: .defaultClient, completionHandler: nil)
+        changed(.muted)
+    }
+
+    // MARK: Memory
+
+    /// Memory used by the process showing this page (shared by pages of the same site), in bytes.
+    var memoryFootprint: UInt64? {
+        guard !isAsleep, webView.url != nil,
+              let pid = (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        var info = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        return result == 0 ? info.ri_phys_footprint : nil
     }
 
     func load(_ url: URL) {
@@ -205,6 +318,7 @@ final class Tab: NSObject {
         answer = nil
         settingsPage = nil
         historyPage = nil
+        readerPage = nil
         favicon = host.flatMap { Self.cachedFavicon(for: $0) }
         titleChanged()
     }
@@ -212,6 +326,10 @@ final class Tab: NSObject {
     /// Loads a restored tab's URL the first time it is shown.
     func wake() {
         if let u = pendingURL, webView.url == nil { load(u) }
+        if isAsleep {
+            isAsleep = false
+            if isMuted { isMuted = false; changed(.muted) }
+        }
     }
 
     func restore(url: URL, title: String?) {
@@ -223,11 +341,7 @@ final class Tab: NSObject {
     func close() {
         recentAnswer?.session.stop()
         colorWork?.cancel()
-        observers.removeAll()
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.removeFromSuperview()
+        detach(webView)
     }
 
     // MARK: Changes
@@ -241,14 +355,14 @@ final class Tab: NSObject {
         guard !isPeekPage else { return }
         let t = webView.title ?? ""
         title = t.isEmpty ? (webView.url?.host ?? Browser.newTabTitle) : t
-        if !showingErrorPage, let url = webView.url { History.updateTitle(url, title: t) }
+        if !showingErrorPage, !isPrivate, let url = webView.url { History.updateTitle(url, title: t) }
         changed(.title)
         scheduleColorUpdate(after: 0.3)
     }
 
     private func urlChanged() {
         // Page loads are recorded when they commit; this catches in-page changes (pushState, #anchors).
-        if !webView.isLoading, !showingErrorPage, !isPeekPage, let url = webView.url {
+        if !webView.isLoading, !showingErrorPage, !isPeekPage, !isPrivate, let url = webView.url {
             History.record(url, title: webView.title)
         }
         changed(.URL)
@@ -318,7 +432,17 @@ final class Tab: NSObject {
 
     private static var faviconCache: [String: NSImage] = [:]
 
-    static func cachedFavicon(for host: String) -> NSImage? { faviconCache[host.lowercased()] }
+    /// The site's icon from memory, or from Peek's on-disk icon cache.
+    static func cachedFavicon(for host: String) -> NSImage? {
+        let key = host.lowercased()
+        if let image = faviconCache[key] { return image }
+        guard let image = FaviconStore.load(key) else { return nil }
+        faviconCache[key] = image
+        return image
+    }
+
+    /// Drops icons held in memory (they stay on disk), when memory runs low.
+    static func trimFaviconCache() { faviconCache.removeAll() }
 
     /// Lookups already started (or failed), so a site's icon is fetched once per launch.
     private static var faviconLookups: [String: Task<NSImage?, Never>] = [:]
@@ -326,7 +450,7 @@ final class Tab: NSObject {
     /// The site's icon for pages that aren't open, such as History rows: the cached one, or /favicon.ico.
     static func favicon(for url: URL) async -> NSImage? {
         guard let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        if let cached = faviconCache[host] { return cached }
+        if let cached = cachedFavicon(for: host) { return cached }
         if let lookup = faviconLookups[host] { return await lookup.value }
         let scheme = url.scheme ?? "https"
         let lookup = Task { () -> NSImage? in
@@ -338,7 +462,10 @@ final class Tab: NSObject {
         }
         faviconLookups[host] = lookup
         let image = await lookup.value
-        if let image, faviconCache[host] == nil { faviconCache[host] = image }
+        if let image, faviconCache[host] == nil {
+            faviconCache[host] = image
+            FaviconStore.save(image, for: host)
+        }
         return image
     }
 
@@ -352,7 +479,7 @@ final class Tab: NSObject {
 
     private func loadFavicon(candidates: [URL]) {
         guard let url, let host = url.host?.lowercased() else { return }
-        if candidates.isEmpty, let cached = Self.faviconCache[host] { setFavicon(cached); return }
+        if candidates.isEmpty, let cached = Self.cachedFavicon(for: host) { setFavicon(cached); return }
         var list = candidates
         if let base = URL(string: "\(url.scheme ?? "https")://\(host)/favicon.ico") { list.append(base) }
         Task { [weak self] in
@@ -362,6 +489,7 @@ final class Tab: NSObject {
                       let img = NSImage(data: data), img.isValid, img.size.width > 0 else { continue }
                 await MainActor.run {
                     Tab.faviconCache[host] = img
+                    FaviconStore.save(img, for: host)
                     self?.setFavicon(img)
                 }
                 return
@@ -381,8 +509,13 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.shouldPerformDownload { return (.download, preferences) }
+        // ⌥⌘-click: side by side, open the link in the other pane.
+        if action.navigationType == .linkActivated, action.modifierFlags.contains([.command, .option]),
+           let url = action.request.url, let window, window.openInOtherPane(url, from: self) {
+            return (.cancel, preferences)
+        }
         // Cmd-click or middle-click opens a background tab.
-        if action.navigationType == .linkActivated,
+        if action.navigationType == .linkActivated, window != nil,
            action.modifierFlags.contains(.command) || action.buttonNumber == 2,
            let url = action.request.url {
             window?.openTab(url: url, activate: action.modifierFlags.contains(.shift), after: self)
@@ -420,8 +553,10 @@ extension Tab: WKNavigationDelegate {
         let newHost = webView.url?.host?.lowercased()
         if themeHost != newHost { themeColor = nil }
         themeHost = newHost
-        favicon = Self.faviconCache[webView.url?.host?.lowercased() ?? ""]
-        if !showingErrorPage, let url = webView.url { History.record(url, title: nil) }
+        favicon = webView.url?.host.flatMap { Self.cachedFavicon(for: $0) }
+        if !showingErrorPage, !isPrivate, let url = webView.url { History.record(url, title: nil) }
+        if readerPage != nil { readerPage = nil }
+        isPlayingAudio = false
         window?.tabDidChange(self)
     }
 
@@ -432,10 +567,16 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !showingErrorPage, let url = webView.url { History.updateTitle(url, title: webView.title) }
+        if !showingErrorPage, !isPrivate, let url = webView.url { History.updateTitle(url, title: webView.title) }
+        if let y = restoreScroll {
+            restoreScroll = nil
+            webView.evaluateJavaScript("window.scrollTo(0, \(y))", in: nil, in: .defaultClient, completionHandler: nil)
+        }
+        if isMuted { webView.evaluateJavaScript("globalThis.__peekSetMuted?.(true)", in: nil, in: .defaultClient, completionHandler: nil) }
         scheduleColorUpdate(after: 0.08)
         fetchFavicon()
         changed(.loading)
+        window?.pageDidFinish(self)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -465,10 +606,18 @@ extension Tab: WKNavigationDelegate {
 extension Tab: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard let window else { return nil }
+        guard let window else {
+            if let url = action.request.url { webView.load(URLRequest(url: url)) }
+            return nil
+        }
         let tab = Tab(configuration: configuration)
         window.insert(tab, after: self, activate: true)
         return tab.webView
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        await SitePermissions.decide(host: origin.host, kind: SitePermissions.Kind(type), in: webView.window)
     }
 
     func webViewDidClose(_ webView: WKWebView) {

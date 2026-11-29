@@ -104,7 +104,8 @@ final class BrowserPane: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateOverlay() {
-        let wanted: NSView? = tab.answer ?? tab.settingsPage ?? tab.historyPage ?? (tab.isBlank ? newTabPage : nil)
+        let wanted: NSView? = tab.answer ?? tab.settingsPage ?? tab.historyPage ?? tab.readerPage
+            ?? (tab.isBlank ? newTabPage : nil)
         guard overlay !== wanted else { return }
         overlay?.removeFromSuperview()
         if let wanted {
@@ -121,13 +122,85 @@ final class BrowserPane: NSView {
         if let answer = overlay as? AnswerView { answer.focus() }
         else if let newTab = overlay as? NewTabView { newTab.focus() }
         else if let history = overlay as? HistoryView { history.focus() }
+        else if let reader = overlay as? ReaderView { reader.focus() }
         else { window?.makeFirstResponder(tab.webView) }
     }
 
+    // MARK: Find
+
+    private var findBar: FindBar?
+
+    /// Shows the find bar over the top right of the page and puts the caret in it.
+    func showFind() {
+        guard tab.isWebPage else { NSSound.beep(); return }
+        if findBar == nil {
+            let bar = FindBar()
+            bar.onClose = { [weak self] in self?.hideFind() }
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(bar)
+            NSLayoutConstraint.activate([
+                bar.topAnchor.constraint(equalTo: page.topAnchor, constant: 10),
+                bar.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -14),
+            ])
+            BrowserMotion.fadeIn(bar, offset: -4)
+            findBar = bar
+        }
+        findBar?.attach(to: tab.webView)
+        findBar?.focus()
+    }
+
+    func hideFind() {
+        findBar?.removeFromSuperview()
+        findBar = nil
+        window?.makeFirstResponder(tab.webView)
+    }
+
+    func findNext(backwards: Bool) {
+        guard let findBar else { showFind(); return }
+        if backwards { findBar.findPrevious() } else { findBar.findNext() }
+    }
+
+    // MARK: Drop to split
+
+    private var dropHint: NSView?
+
+    /// While a tab is dragged down from the strip over this pane: a soft highlight on the right half,
+    /// where the dragged tab will open side by side.
+    func setDropHint(_ on: Bool) {
+        if on, dropHint == nil {
+            let hint = NSView()
+            hint.wantsLayer = true
+            hint.layer?.cornerRadius = 12
+            hint.layer?.cornerCurve = .continuous
+            hint.layer?.borderWidth = 2
+            hint.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.8).cgColor
+            hint.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+            hint.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(hint)
+            NSLayoutConstraint.activate([
+                hint.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                hint.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+                hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+                hint.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -12),
+            ])
+            BrowserMotion.fadeIn(hint)
+            dropHint = hint
+        } else if !on {
+            dropHint?.removeFromSuperview()
+            dropHint = nil
+        }
+    }
+
     func detach() {
+        hideFindQuietly()
         overlay?.removeFromSuperview()
         tab.webView.removeFromSuperview()
         tab.webView.isHidden = false
+    }
+
+    private func hideFindQuietly() {
+        findBar?.removeFromSuperview()
+        findBar = nil
     }
 
     private static func pin(_ view: NSView, to parent: NSView) {

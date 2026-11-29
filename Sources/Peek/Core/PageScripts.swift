@@ -164,4 +164,127 @@ enum PageScripts {
       }
     })();
     """
+
+    /// Before a tab sleeps: where it was scrolled, and whether any field holds text that wasn't sent.
+    static let sleepState = """
+    (() => {
+      const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea')];
+      const dirty = fields.some(f => f.value && f.value !== f.defaultValue)
+        || [...document.querySelectorAll('[contenteditable=""], [contenteditable="true"]')].some(e => e.innerText.trim().length > 0 && e === document.activeElement);
+      return { y: window.scrollY, dirty };
+    })()
+    """
+
+    /// Reports whether the page plays sound, and mutes or unmutes its audio and video on request.
+    static let audio = """
+    (() => {
+      if (window.__peekAudio) return;
+      window.__peekAudio = true;
+      let muted = false, last = null;
+      const media = () => [...document.querySelectorAll('video, audio')];
+      const audible = (m) => !m.paused && !m.ended && m.volume > 0 && (!m.muted || m.__peekMuted) && m.readyState > 1;
+      const report = () => {
+        const now = media().some(audible);
+        if (now === last) return;
+        last = now;
+        try { webkit.messageHandlers.peekAudio.postMessage(now); } catch (_) {}
+      };
+      for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied']) {
+        document.addEventListener(t, (e) => {
+          const m = e.target;
+          if (muted && (t === 'play' || t === 'playing') && m && !m.muted) { m.__peekMuted = true; m.muted = true; }
+          setTimeout(report, 60);
+        }, true);
+      }
+      window.__peekSetMuted = (on) => {
+        muted = on;
+        for (const m of media()) {
+          if (on && !m.muted) { m.__peekMuted = true; m.muted = true; }
+          if (!on && m.__peekMuted) { m.__peekMuted = false; m.muted = false; }
+        }
+        report();
+      };
+    })();
+    """
+
+    /// The article on the page for Reader: the element holding most of the paragraph text, cleaned up.
+    static let readerArticle = """
+    (() => {
+      const candidates = [...document.querySelectorAll('article, main, [role="main"], .post, .entry-content, .article, #content, section, div')];
+      let best = document.querySelector('article') || null, bestScore = 0;
+      for (const el of candidates) {
+        const ps = el.querySelectorAll(':scope > p, :scope > div > p, :scope > section > p');
+        let score = 0;
+        for (const p of ps) score += Math.min(p.innerText.length, 600);
+        if (el.tagName === 'ARTICLE') score *= 1.3;
+        if (score > bestScore) { bestScore = score; best = el; }
+      }
+      if (!best || bestScore < 400) return null;
+      const clone = best.cloneNode(true);
+      clone.querySelectorAll('script, style, noscript, iframe, form, nav, aside, footer, header button, button, input, select, svg, [aria-hidden="true"], [role="navigation"], .share, .social, .advert, .ad, .ads, .newsletter, .related').forEach(e => e.remove());
+      clone.querySelectorAll('img').forEach(i => {
+        const src = i.currentSrc || i.src || i.dataset.src;
+        if (src) i.setAttribute('src', new URL(src, location.href).href); else i.remove();
+        i.removeAttribute('srcset'); i.removeAttribute('width'); i.removeAttribute('height'); i.removeAttribute('style');
+      });
+      clone.querySelectorAll('a[href]').forEach(a => a.setAttribute('href', new URL(a.getAttribute('href'), location.href).href));
+      clone.querySelectorAll('*').forEach(e => { e.removeAttribute('style'); e.removeAttribute('class'); e.removeAttribute('id'); });
+      const h1 = document.querySelector('h1');
+      const byline = document.querySelector('[rel=author], .author, .byline, [itemprop=author]');
+      return { title: (h1 && h1.innerText.trim()) || document.title, site: location.hostname.replace(/^www\\./, ''),
+               byline: byline ? byline.innerText.trim().slice(0, 120) : '', html: clone.innerHTML, url: location.href };
+    })()
+    """
+
+    /// How many times `q` appears in the page's visible text (case-insensitive), for the find bar.
+    static func findCount(_ q: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [q])) ?? Data("[\"\"]".utf8)
+        let arg = String(decoding: data, as: UTF8.self)
+        return """
+        (() => {
+          const q = \(arg)[0].toLowerCase();
+          if (!q) return 0;
+          const t = (document.body ? document.body.innerText : '').toLowerCase();
+          let n = 0, i = 0;
+          while ((i = t.indexOf(q, i)) !== -1 && n < 9999) { n++; i += q.length; }
+          return n;
+        })()
+        """
+    }
+
+    /// The field being typed in: its label or placeholder and current text, for "Write with Chat".
+    static let focusedField = """
+    (() => {
+      const e = document.activeElement;
+      if (!e) return null;
+      const editable = e.isContentEditable || e.tagName === 'TEXTAREA'
+        || (e.tagName === 'INPUT' && /^(text|search|email|url|)$/i.test(e.type || ''));
+      if (!editable) return null;
+      const label = (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name || '';
+      return { label: label.trim().slice(0, 200), text: (e.isContentEditable ? e.innerText : e.value).slice(0, 4000) };
+    })()
+    """
+
+    /// Replaces the focused field's text, so the page sees it as typed (input events fire).
+    static func insertIntoField(_ text: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
+        let arg = String(decoding: data, as: UTF8.self)
+        return """
+        (() => {
+          const e = document.activeElement;
+          const value = \(arg)[0];
+          if (!e) return false;
+          e.focus();
+          if (e.isContentEditable) {
+            document.execCommand('selectAll', false, null);
+            return document.execCommand('insertText', false, value);
+          }
+          const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, value);
+          e.dispatchEvent(new Event('input', { bubbles: true }));
+          e.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()
+        """
+    }
 }

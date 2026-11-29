@@ -5,12 +5,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static var shared: AppDelegate { NSApp.delegate as! AppDelegate }
 
     private(set) var windows: [BrowserWindowController] = []
-    var recentlyClosed: [URL] = []
+    /// Tabs closed this session, newest last (History ▸ Recently Closed, ⇧⌘T).
+    private(set) var recentlyClosed: [(url: URL, title: String)] = []
+    private var sleepTimer: Timer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var cleanTimer: Timer?
     private var appearanceObserver: NSKeyValueObservation?
     private let extensionsMenu = NSMenu(title: "Extensions")
     private let bookmarksMenu = NSMenu(title: "Bookmarks")
     private let historyMenu = NSMenu(title: "History")
+    private let spacesMenu = NSMenu(title: "Spaces")
     private var pendingOpenURLs: [URL] = []
     private var launched = false
 
@@ -45,6 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         cleanTimer?.tolerance = 60
+        // Idle tabs go to sleep after the time set in Settings; checked every minute.
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sleepIdleTabs() }
+        }
+        sleepTimer?.tolerance = 20
+        watchMemoryPressure()
+        QuickPeek.shared.registerHotKey()
         NSApp.activate()
     }
 
@@ -72,17 +83,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func open(_ urls: [URL]) {
-        let w = current ?? makeWindow(saved: nil, blank: false)
-        for u in urls { w.openTab(url: u) }
+        // Links from other apps open in a Little Peek window (promote it to a tab to keep it), when on.
+        var remaining = urls
+        if Prefs.littlePeek {
+            for u in urls where !u.isFileURL { LittlePeek.open(u) }
+            remaining = urls.filter(\.isFileURL)
+            if remaining.isEmpty { NSApp.activate(); return }
+        }
+        let w = current.flatMap { $0.isPrivateWindow ? nil : $0 } ?? makeWindow(saved: nil, blank: false)
+        for u in remaining { w.openTab(url: u) }
         w.showWindow(nil)
         NSApp.activate()
     }
 
+    // MARK: Page commands
+
+    @objc func find(_ sender: Any?) { current?.showFind() }
+    @objc func findNext(_ sender: Any?) { current?.findNext(backwards: false) }
+    @objc func findPrevious(_ sender: Any?) { current?.findNext(backwards: true) }
+    @objc func toggleReader(_ sender: Any?) { current?.toggleReader() }
+    @objc func printPage(_ sender: Any?) { current?.printPage() }
+    @objc func exportPDF(_ sender: Any?) { current?.exportPDF() }
+    @objc func toggleMute(_ sender: Any?) { current?.toggleMute() }
+    @objc func closeTabsToRight(_ sender: Any?) { if let c = current, let t = c.activeTab { c.closeTabs(rightOf: t) } }
+    @objc func focusLeftPane(_ sender: Any?) { current?.focusPane(left: true) }
+    @objc func focusRightPane(_ sender: Any?) { current?.focusPane(left: false) }
+    @objc func showCommandBar(_ sender: Any?) { current?.showCommandBar() }
+    @objc func showQuickPeek(_ sender: Any?) { QuickPeek.shared.toggle() }
+
     // MARK: Windows
 
     @discardableResult
-    private func makeWindow(saved: SavedWindow?, blank: Bool = true) -> BrowserWindowController {
-        let w = BrowserWindowController(saved: saved)
+    private func makeWindow(saved: SavedWindow?, blank: Bool = true, isPrivate: Bool = false) -> BrowserWindowController {
+        let w = BrowserWindowController(saved: saved, isPrivate: isPrivate)
         windows.append(w)
         if let last = windows.dropLast().last?.window, saved == nil {
             w.window?.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))
@@ -92,6 +125,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func newWindow(_ sender: Any?) { makeWindow(saved: nil) }
+    @objc func newPrivateWindow(_ sender: Any?) { makeWindow(saved: nil, isPrivate: true) }
+
+    /// The window links and new tabs go to: the current one, but never a private window unless it's in front.
+    var browsingWindow: BrowserWindowController {
+        if let c = current, !c.isPrivateWindow || NSApp.keyWindow === c.window { return c }
+        return windows.last(where: { !$0.isPrivateWindow }) ?? makeWindow(saved: nil)
+    }
+
+    // MARK: Memory
+
+    private func sleepIdleTabs() {
+        let minutes = Prefs.sleepMinutes
+        guard minutes > 0 else { return }
+        for w in windows { w.sleepIdleTabs(olderThan: TimeInterval(minutes) * 60) }
+    }
+
+    /// When macOS runs low on memory: sleep background tabs now (all of them when it's critical) and drop caches.
+    private func watchMemoryPressure() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            MainActor.assumeIsolated {
+                guard let self, let event = source?.data else { return }
+                let critical = event.contains(.critical)
+                for w in self.windows {
+                    w.sleepIdleTabs(olderThan: critical ? 0 : 120, includingPinned: critical, force: critical)
+                }
+                URLCache.shared.removeAllCachedResponses()
+                Tab.trimFaviconCache()
+                Suggestions.trimCaches()
+            }
+        }
+        source.activate()
+        memoryPressure = source
+    }
+
+    func rememberClosed(url: URL, title: String) {
+        recentlyClosed.removeAll { $0.url == url }
+        recentlyClosed.append((url, title))
+        if recentlyClosed.count > 25 { recentlyClosed.removeFirst(recentlyClosed.count - 25) }
+    }
+
+    @objc private func reopenClosed(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        recentlyClosed.removeAll { $0.url == url }
+        browsingWindow.openTab(url: url)
+    }
 
     /// Registers a window created elsewhere (for example by an extension).
     func adopt(_ w: BrowserWindowController) {
@@ -118,7 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func saveSession() {
-        let data = try? JSONEncoder().encode(windows.map(\.saved))
+        // Private windows leave nothing behind.
+        let data = try? JSONEncoder().encode(windows.filter { !$0.isPrivateWindow }.map(\.saved))
         try? data?.write(to: sessionURL, options: .atomic)
     }
 
@@ -138,8 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func closeWindow(_ sender: Any?) { NSApp.keyWindow?.performClose(nil) }
     @objc func reopenClosedTab(_ sender: Any?) {
-        guard let u = recentlyClosed.popLast() else { return }
-        (current ?? makeWindow(saved: nil)).openTab(url: u)
+        guard let closed = recentlyClosed.popLast() else { return }
+        browsingWindow.openTab(url: closed.url)
     }
     @objc func openLocation(_ sender: Any?) { current?.focusAddress() }
     @objc func reload(_ sender: Any?) { current?.reloadPage() }
@@ -284,7 +364,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Menu bar
 
+    /// Rebuilt when Spaces change or another window comes forward, so ⌃1…⌃9 always match.
+    @objc func rebuildSpacesMenu() {
+        let menu = spacesMenu
+        menu.removeAllItems()
+        let current = current?.currentSpace?.id
+        for (i, sp) in Spaces.all.enumerated() {
+            let entry = item(sp.name, #selector(pickSpace(_:)), i < 9 ? "\(i + 1)" : "", .control)
+            entry.representedObject = sp.id
+            entry.state = sp.id == current ? .on : .off
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("New Space…", #selector(newSpace(_:)), ""))
+        menu.addItem(item("Rename Space…", #selector(renameSpace(_:)), ""))
+        let delete = item("Delete Space…", #selector(deleteSpace(_:)), "")
+        delete.isEnabled = Spaces.all.count > 1
+        menu.addItem(delete)
+    }
+
+    @objc private func pickSpace(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        browsingWindow.switchSpace(to: id)
+    }
+    @objc private func newSpace(_ sender: Any?) { browsingWindow.promptNewSpace() }
+    @objc private func renameSpace(_ sender: Any?) { browsingWindow.renameCurrentSpace() }
+    @objc private func deleteSpace(_ sender: Any?) { browsingWindow.deleteCurrentSpace() }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === spacesMenu { rebuildSpacesMenu(); return }
         if menu === historyMenu {
             menu.removeAllItems()
             menu.addItem(item("Back", #selector(goBack(_:)), "["))
@@ -292,6 +400,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
             menu.addItem(item("Show All History", #selector(showHistory(_:)), "y"))
             menu.addItem(item("Reopen Closed Tab", #selector(reopenClosedTab(_:)), "t", [.command, .shift]))
+            if !recentlyClosed.isEmpty {
+                let closedMenu = NSMenu(title: "Recently Closed")
+                for closed in recentlyClosed.reversed() {
+                    let name = closed.title.isEmpty ? Suggestions.trimmed(closed.url) : closed.title
+                    let link = item(name.count > 60 ? String(name.prefix(59)) + "…" : name, #selector(reopenClosed(_:)), "")
+                    link.representedObject = closed.url
+                    link.toolTip = closed.url.absoluteString
+                    closedMenu.addItem(link)
+                }
+                let closedItem = NSMenuItem(title: "Recently Closed", action: nil, keyEquivalent: "")
+                closedItem.submenu = closedMenu
+                menu.addItem(closedItem)
+            }
             let recent = History.entries.lazy.filter { $0.query == nil }.prefix(12)
             if !recent.isEmpty {
                 menu.addItem(.separator())
@@ -377,11 +498,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let file = NSMenu(title: "File")
         file.addItem(item("New Tab", #selector(newTab(_:)), "t"))
         file.addItem(item("New Window", #selector(newWindow(_:)), "n"))
+        file.addItem(item("New Private Window", #selector(newPrivateWindow(_:)), "n", [.command, .shift]))
         file.addItem(item("Open Location", #selector(openLocation(_:)), "l"))
         file.addItem(.separator())
         file.addItem(item("Reopen Closed Tab", #selector(reopenClosedTab(_:)), "t", [.command, .shift]))
         file.addItem(item("Close Tab", #selector(closeTab(_:)), "w"))
         file.addItem(item("Close Window", #selector(closeWindow(_:)), "w", [.command, .shift]))
+        file.addItem(.separator())
+        file.addItem(item("Export as PDF…", #selector(exportPDF(_:)), ""))
+        file.addItem(item("Print…", #selector(printPage(_:)), "p"))
 
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -393,10 +518,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let findMenu = NSMenu(title: "Find")
+        findMenu.addItem(item("Find…", #selector(find(_:)), "f"))
+        findMenu.addItem(item("Find Next", #selector(findNext(_:)), "g"))
+        findMenu.addItem(item("Find Previous", #selector(findPrevious(_:)), "g", [.command, .shift]))
+        let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+        findItem.submenu = findMenu
+        edit.addItem(findItem)
 
         let view = NSMenu(title: "View")
         view.addItem(item("Reload Page", #selector(reload(_:)), "r"))
         view.addItem(item("Reload Without Cache", #selector(hardReload(_:)), "r", [.command, .shift]))
+        view.addItem(item("Show Reader", #selector(toggleReader(_:)), "r", [.command, .option]))
+        view.addItem(item("Command Bar", #selector(showCommandBar(_:)), "k"))
+        view.addItem(item("Quick Peek", #selector(showQuickPeek(_:)), ""))
         view.addItem(.separator())
         view.addItem(item("Zoom In", #selector(zoomIn(_:)), "+"))
         view.addItem(item("Zoom Out", #selector(zoomOut(_:)), "-"))
@@ -424,6 +560,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tabs.addItem(item("Split with New Tab", #selector(splitTab(_:)), "s", [.command, .option]))
         tabs.addItem(item("Exit Split View", #selector(unsplitTab(_:)), ""))
         tabs.addItem(item("Clean Up Unpinned Tabs", #selector(cleanUpTabs(_:)), "k", [.command, .shift]))
+        tabs.addItem(item("Close Tabs to the Right", #selector(closeTabsToRight(_:)), ""))
+        tabs.addItem(item("Mute Tab", #selector(toggleMute(_:)), "m", [.command, .shift]))
+        tabs.addItem(.separator())
+        tabs.addItem(item("Focus Left Pane", #selector(focusLeftPane(_:)), String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), [.command, .option]))
+        tabs.addItem(item("Focus Right Pane", #selector(focusRightPane(_:)), String(Character(UnicodeScalar(NSRightArrowFunctionKey)!)), [.command, .option]))
         tabs.addItem(.separator())
         tabs.addItem(item("Next Tab", #selector(nextTab(_:)), "]", [.command, .shift]))
         tabs.addItem(item("Previous Tab", #selector(previousTab(_:)), "[", [.command, .shift]))
@@ -446,6 +587,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bookmarksMenu.delegate = self
         bookmarksMenu.addItem(item("Bookmark This Page", #selector(toggleBookmark(_:)), "d", [.command, .shift]))
 
+        spacesMenu.delegate = self
+        spacesMenu.autoenablesItems = false
+        rebuildSpacesMenu()
+        NotificationCenter.default.addObserver(self, selector: #selector(rebuildSpacesMenu), name: .spacesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(rebuildSpacesMenu), name: NSWindow.didBecomeKeyNotification, object: nil)
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -453,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         for (title, menu) in [("Peek", appMenu), ("File", file), ("Edit", edit), ("View", view), ("History", historyMenu),
                               ("Bookmarks", bookmarksMenu),
-                              ("Tabs", tabs), ("Extensions", extensionsMenu), ("Window", window)] {
+                              ("Tabs", tabs), ("Spaces", spacesMenu), ("Extensions", extensionsMenu), ("Window", window)] {
             let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             top.submenu = menu
             main.addItem(top)

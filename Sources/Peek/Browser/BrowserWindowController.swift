@@ -1,9 +1,12 @@
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 
 struct SavedTab: Codable { var url: String; var title: String?; var pinned: Bool; var pinID: UUID? }
 struct SavedWindow: Codable {
     var tabs: [SavedTab]
+    /// The Space the window was showing (nil: the default one).
+    var space: UUID?
     var active: Int
     var frame: String?
     var askOpen: Bool?
@@ -41,7 +44,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var isAskOpen = false
 
-    init(saved: SavedWindow? = nil) {
+    /// A private window's own data store: nothing it loads is written to disk, and it keeps no history.
+    let dataStore: WKWebsiteDataStore?
+    var isPrivateWindow: Bool { dataStore != nil }
+    /// The Space this window shows; its tabs are the window's unpinned tabs.
+    var space: UUID?
+
+    init(saved: SavedWindow? = nil, isPrivate: Bool = false) {
+        dataStore = isPrivate ? .nonPersistent() : nil
+        space = saved?.space
         let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -67,11 +78,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         var restored: [Int: Tab] = [:]
         if let saved, !saved.tabs.isEmpty {
             for (index, s) in saved.tabs.enumerated() {
-                guard let u = URL(string: s.url) else { continue }
-                let t = Tab()
-                t.pinID = s.pinID.flatMap { pins.contains($0) ? $0 : nil }
-                t.isPinned = t.pinID != nil
-                t.restore(url: u, title: s.title)
+                let t = Tab(dataStore: dataStore)
+                if s.url.isEmpty {
+                    // A new tab page: kept, so a split with one comes back as it was.
+                } else if let u = URL(string: s.url) {
+                    t.pinID = s.pinID.flatMap { pins.contains($0) ? $0 : nil }
+                    t.isPinned = t.pinID != nil
+                    t.restore(url: u, title: s.title)
+                } else { continue }
                 append(t)
                 restored[index] = t
             }
@@ -94,6 +108,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(refreshExtensionButtons), name: .extensionsDidChange, object: nil)
         ExtensionManager.shared.controller.didOpenWindow(self)
         refreshExtensionButtons()
+        strip.refreshSpace()
+        if isPrivate {
+            window.title = "Private"
+            mainBar.address.placeholderString = "Search privately or enter address"
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -289,7 +308,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     @discardableResult
     func openTab(url: URL?, activate: Bool = true, after other: Tab? = nil) -> Tab {
-        let tab = Tab()
+        let tab = Tab(dataStore: dataStore)
         if let url { tab.load(url) }
         insert(tab, after: other ?? (activate ? nil : activeTab), activate: activate)
         return tab
@@ -332,7 +351,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         let partner = splitPartner(of: tab)
         removeSplit(containing: tab)
-        if !fromPinSync, let u = tab.url, !tab.isBlank { AppDelegate.shared.recentlyClosed.append(u) }
+        if !fromPinSync, !isPrivateWindow, let u = tab.url, !tab.isBlank {
+            AppDelegate.shared.rememberClosed(url: u, title: tab.title)
+        }
         tabs.remove(at: idx)
         ExtensionManager.shared.controller.didCloseTab(tab, windowIsClosing: false)
         if tab === activeTab {
@@ -370,7 +391,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         AppDelegate.shared.syncPinnedTabs()
     }
 
+    /// The first window opened: the one that keeps pinned pages loaded.
+    private var isPrimaryWindow: Bool {
+        AppDelegate.shared.windows.first(where: { !$0.isPrivateWindow }).map { $0 === self } ?? true
+    }
+
     func syncPinnedTabs() {
+        // Private windows don't carry pins: they would share nothing with the pinned sites' sign-ins.
+        guard !isPrivateWindow else { return }
         let pins = PinnedTabs.entries
         let ids = Set(pins.map(\.id))
         for tab in tabs {
@@ -389,14 +417,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if let existing = tabs.first(where: { $0.pinID == pin.id }) {
                 tab = existing
             } else {
-                tab = Tab()
+                tab = Tab(dataStore: dataStore)
                 tab.pinID = pin.id
                 tab.isPinned = true
                 tab.restore(url: pin.url, title: pin.title)
                 append(tab)
             }
             ordered.append(tab)
-            tab.wake()
+            // Pinned pages load in the first window only; other windows load a pin when it's opened,
+            // so each pinned site runs once instead of once per window.
+            if isPrimaryWindow || tab === activeTab { tab.wake() }
         }
         tabs = ordered + tabs.filter { !$0.isPinned }
         strip.reload()
@@ -453,6 +483,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Puts tabs to sleep that haven't been looked at for `age` seconds (pinned ones only in other windows
+    /// than the first, or when `includingPinned`).
+    func sleepIdleTabs(olderThan age: TimeInterval, includingPinned: Bool = false, force: Bool = false) {
+        let cutoff = Date().addingTimeInterval(-age)
+        for tab in tabs where panes[tab] == nil && tab.lastActive < cutoff && tab.canSleep {
+            if tab.isPinned && !includingPinned && isPrimaryWindow { continue }
+            tab.sleep(force: force)
+        }
+    }
+
+    /// Closes the unpinned tabs to the right of `tab` (its split partner stays).
+    func closeTabs(rightOf tab: Tab) {
+        let groups = tabGroups
+        guard let index = groups.firstIndex(where: { $0.contains(tab) }) else { return }
+        for group in groups[(index + 1)...] where !group.contains(where: \.isPinned) {
+            group.forEach { closeTab($0) }
+        }
+    }
+
     func selectTab(at index: Int) {
         let groups = tabGroups
         if index == 8, let last = groups.last?.first { selectTabGroup(containing: last); return }
@@ -497,6 +546,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         strip.reload()
     }
 
+    /// ⌥⌘-click in a split: opens the link in the other pane. False when not side by side.
+    func openInOtherPane(_ url: URL, from tab: Tab) -> Bool {
+        guard let partner = splitPartner(of: tab) else { return false }
+        load(url, in: partner)
+        return true
+    }
+
+    /// ⌥⌘← / ⌥⌘→: moves focus to the left or right pane.
+    func focusPane(left: Bool) {
+        guard let activeTab, let pair = splitTabs(for: activeTab) else { return }
+        select(left ? pair.left : pair.right)
+    }
+
     private func removeSplit(containing tab: Tab) {
         splitPairs.removeAll { $0.left === tab || $0.right === tab }
     }
@@ -538,10 +600,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Answers a question on a full-tab answer page in the active tab (from the new tab page).
     func answer(_ question: String, about context: Tab?, in tab: Tab) {
+        answer(question, about: context.map { [$0] } ?? [], in: tab)
+    }
+
+    /// Answers on a full-tab page, about any number of open tabs.
+    func answer(_ question: String, about context: [Tab], in tab: Tab) {
         showAnswer(for: WebSearch(question), about: context, in: tab, reuse: false)
     }
 
-    private func showAnswer(for search: WebSearch, about context: Tab?, in tab: Tab, reuse: Bool) {
+    private func showAnswer(for search: WebSearch, about context: [Tab], in tab: Tab, reuse: Bool) {
         select(tab, focus: false)
         if reuse, let view = tab.recentAnswer, view.search.query == search.query {
             view.search = search
@@ -679,7 +746,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard !query.isEmpty else { updateNavBar(); return }
         let search = WebSearch(query, template: previous.template)
         if asChat {
-            showAnswer(for: search, about: nil, in: tab, reuse: true)
+            showAnswer(for: search, about: [], in: tab, reuse: true)
         } else if tab.returnToSearch(search) {
             panes[tab]?.focus()
         } else if let url = search.url {
@@ -756,6 +823,84 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         strip.needsLayout = true
         applyChromeColors()
         updateNavBar()
+    }
+
+    // MARK: Page commands
+
+    private lazy var commandBar = CommandBar(controller: self)
+
+    /// ⌘K. Pressing it again closes it.
+    func showCommandBar() {
+        if commandBar.isVisible { commandBar.hide() } else { commandBar.show() }
+    }
+
+    /// A page finished loading: with the Chat panel open on it and the setting on, summarize it.
+    func pageDidFinish(_ tab: Tab) {
+        guard Prefs.summarizeOnOpen, isAskOpen, tab === activeTab, tab.isWebPage else { return }
+        askPanel.summarizeIfNew(tab)
+    }
+
+    func showFind() { activeTab.flatMap { panes[$0] }?.showFind() }
+    func findNext(backwards: Bool) { activeTab.flatMap { panes[$0] }?.findNext(backwards: backwards) }
+
+    /// Reader on or off for the active page.
+    func toggleReader() {
+        guard let tab = activeTab else { return }
+        if tab.readerPage != nil { tab.hideReader(); panes[tab]?.focus(); return }
+        guard tab.isWebPage else { NSSound.beep(); return }
+        tab.webView.evaluateJavaScript(PageScripts.readerArticle, in: nil, in: .defaultClient) { [weak self, weak tab] result in
+            guard let self, let tab else { return }
+            guard let article = (try? result.get()) as? [String: Any] else {
+                let a = NSAlert()
+                a.messageText = "Reader isn't available for this page"
+                a.informativeText = "Peek couldn't find an article on it."
+                if let window = self.window { a.beginSheetModal(for: window) } else { a.runModal() }
+                return
+            }
+            tab.showReader(ReaderView(article: article, tab: tab))
+            self.panes[tab]?.focus()
+        }
+    }
+
+    func printPage() {
+        guard let tab = activeTab, tab.isWebPage, let window else { NSSound.beep(); return }
+        let info = NSPrintInfo.shared
+        info.horizontalPagination = .fit
+        info.isVerticallyCentered = false
+        let op = tab.webView.printOperation(with: info)
+        op.view?.frame = tab.webView.bounds
+        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    /// Saves the whole page as a PDF.
+    func exportPDF() {
+        guard let tab = activeTab, tab.isWebPage, let window else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        let name = tab.title.replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = (name.isEmpty ? "Page" : name) + ".pdf"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            tab.webView.createPDF(configuration: WKPDFConfiguration()) { result in
+                if case .success(let data) = result { try? data.write(to: url, options: .atomic) }
+            }
+        }
+    }
+
+    func toggleMute() {
+        guard let tab = activeTab else { return }
+        tab.toggleMute()
+        strip.refresh(tab)
+    }
+
+    /// A tab dragged out of the strip and dropped on the page: open it side by side with the active tab.
+    func dropTabToSplit(_ tab: Tab) {
+        guard let activeTab, tab !== activeTab, !tab.isPinned, splitPartner(of: activeTab) !== tab else { return }
+        split(activeTab, with: tab)
+    }
+
+    func setDropHint(_ on: Bool) {
+        activeTab.flatMap { panes[$0] }?.setDropHint(on)
     }
 
     // MARK: Islands
@@ -883,17 +1028,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         var indices: [Tab: Int] = [:]
         var nextIndex = 0
         let list = tabs.compactMap { t -> SavedTab? in
-            guard let u = t.url, !t.isBlank else { return nil }
+            // New tab pages are kept too (as an empty address); Peek's own pages are not.
+            let address: String
+            if t.isBlank { address = "" } else if let u = t.url { address = u.absoluteString } else { return nil }
             indices[t] = nextIndex
             nextIndex += 1
-            return SavedTab(url: u.absoluteString, title: t.title, pinned: t.isPinned, pinID: t.pinID)
+            return SavedTab(url: address, title: t.title, pinned: t.isPinned, pinID: t.pinID)
         }
         let active = activeTab.flatMap { indices[$0] ?? splitPartner(of: $0).flatMap { indices[$0] } } ?? 0
         let pairs = splitPairs.compactMap { pair -> [Int]? in
             guard let left = indices[pair.left], let right = indices[pair.right] else { return nil }
             return [left, right]
         }
-        return SavedWindow(tabs: list, active: active, frame: window.map { NSStringFromRect($0.frame) },
+        return SavedWindow(tabs: list, space: space, active: active, frame: window.map { NSStringFromRect($0.frame) },
                            askOpen: isAskOpen, splitPairs: pairs.isEmpty ? nil : pairs)
     }
 }
@@ -929,7 +1076,7 @@ extension BrowserWindowController: WKWebExtensionWindow {
         if w.isMiniaturized { return .minimized }
         return w.isZoomed ? .maximized : .normal
     }
-    func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
+    func isPrivate(for context: WKWebExtensionContext) -> Bool { isPrivateWindow }
     func frame(for context: WKWebExtensionContext) -> CGRect { window?.frame ?? .null }
     func screenFrame(for context: WKWebExtensionContext) -> CGRect { window?.screen?.frame ?? .null }
     func setFrame(_ frame: CGRect, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {

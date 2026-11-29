@@ -5,7 +5,7 @@ import AppKit
 /// button appears beside the text as soon as there is something to send.
 /// Questions put Chat first, addresses put Open first.
 final class OmniboxView: NSView, NSTextFieldDelegate {
-    enum Action { case open(URL), search(String), chat(String), switchTo(Tab) }
+    enum Action { case open(URL), search(String), chat(String), switchTo(Tab), command(Int) }
 
     let field = CenteredField()
     let chips = NSStackView()
@@ -291,6 +291,7 @@ final class SuggestionRow: NSView {
         case .chat: return "Ask Chat"
         case .search: return "Search"
         case .switchTo: return "Switch to Tab"
+        case .command: return "Run"
         }
     }
 

@@ -32,7 +32,7 @@ final class NewTabView: NSView {
     private let bookmarks = NSStackView()
     private let logo = NSImageView()
     private let vignette = VignetteView()
-    private var attached: Tab?
+    private var attached: [Tab] = []
     private let addChip = ChipView(title: "Add tabs", image: HugeIcon.add.image(size: 14))
 
     init(controller: BrowserWindowController, tab: Tab) {
@@ -101,7 +101,7 @@ final class NewTabView: NSView {
 
     /// Called each time the page is shown.
     func refresh() {
-        attached = nil
+        attached = []
         composer.clear()
         composer.chipsPinned = false
         addChip.update(title: "Add tabs", image: HugeIcon.add.image(size: 14))
@@ -151,6 +151,8 @@ final class NewTabView: NSView {
             owner.select(target)
             owner.showWindow(nil)
             if tab.isBlank { controller?.closeTab(tab) }
+        case .command:
+            break
         }
     }
 
@@ -161,6 +163,7 @@ final class NewTabView: NSView {
             let item = NSMenuItem(title: tab.title, action: #selector(attach(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = tab
+            item.state = attached.contains(tab) ? .on : .off
             item.image = tab.favicon.map { img in
                 let i = img.copy() as! NSImage
                 i.size = NSSize(width: 16, height: 16)
@@ -174,11 +177,14 @@ final class NewTabView: NSView {
 
     @objc private func attach(_ item: NSMenuItem) {
         guard let tab = item.representedObject as? Tab else { return }
-        attached = tab
-        addChip.update(title: tab.title, image: tab.favicon ?? HugeIcon.globe.image(size: 14))
+        // Several tabs can be attached ("compare these"); picking one again removes it.
+        if let i = attached.firstIndex(of: tab) { attached.remove(at: i) } else { attached.append(tab) }
+        if attached.isEmpty { refresh(); return }
+        let title = attached.count == 1 ? attached[0].title : "\(attached.count) tabs"
+        addChip.update(title: title, image: attached.count == 1 ? (tab.favicon ?? HugeIcon.globe.image(size: 14)) : HugeIcon.tab.image(size: 14))
         addChip.onRemove = { [weak self] in self?.refresh() }
         composer.chipsPinned = true
-        composer.field.setAccessibilityLabel("Ask about \(tab.title)")
+        composer.field.setAccessibilityLabel("Ask about \(attached.map(\.title).joined(separator: ", "))")
         composer.focus()
     }
 }

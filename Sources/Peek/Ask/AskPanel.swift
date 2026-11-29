@@ -17,6 +17,11 @@ final class AskPanel: NSView {
 
     /// A tab picked explicitly (from the new tab page); otherwise "this page" means the active tab.
     private var pinnedContext: Tab?
+    /// More open tabs to ask about at the same time ("compare these").
+    private var extraTabs: [Tab] = []
+    private var extraChips: [ChipView] = []
+    /// The last page summarized automatically, so it isn't summarized twice.
+    private var summarizedURL: URL?
 
     var usePage = false { didSet { updateToggle() } }
 
@@ -44,7 +49,7 @@ final class AskPanel: NSView {
         }
         newChat.action = #selector(resetChat)
         close.action = #selector(closePanel)
-        addPage.action = #selector(addThisPage)
+        addPage.action = #selector(showAddMenu)
 
         let header = NSStackView(views: [newChat, NSView(), close])
         header.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
@@ -105,6 +110,61 @@ final class AskPanel: NSView {
     @objc private func closePanel() { controller?.closeAsk() }
     @objc private func addThisPage() { usePage = true; composer.focus() }
 
+    /// The "+" menu: this page, and any other open tab to ask about at the same time.
+    @objc private func showAddMenu() {
+        guard let controller else { return }
+        let menu = NSMenu()
+        if controller.activeTab?.isWebPage == true, contextTab == nil {
+            let this = menu.addItem(withTitle: "This Page", action: #selector(addThisPage), keyEquivalent: "")
+            this.target = self
+            menu.addItem(.separator())
+        }
+        let others = controller.tabs.filter { $0.isWebPage && $0 !== contextTab }
+        for tab in others {
+            let item = NSMenuItem(title: tab.title, action: #selector(toggleExtra(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tab
+            item.state = extraTabs.contains(tab) ? .on : .off
+            item.image = tab.favicon.map { img in
+                let i = img.copy() as! NSImage
+                i.size = NSSize(width: 16, height: 16)
+                return i
+            }
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: "No open pages", action: nil, keyEquivalent: "") }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: addPage.bounds.height + 4), in: addPage)
+    }
+
+    @objc private func toggleExtra(_ item: NSMenuItem) {
+        guard let tab = item.representedObject as? Tab else { return }
+        if let i = extraTabs.firstIndex(of: tab) { extraTabs.remove(at: i) } else { extraTabs.append(tab) }
+        updateExtraChips()
+        composer.focus()
+    }
+
+    private func updateExtraChips() {
+        extraChips.forEach { $0.removeFromSuperview() }
+        extraChips = extraTabs.map { tab in
+            let chip = ChipView(title: tab.title, image: tab.favicon ?? HugeIcon.globe.image(size: 14))
+            chip.onRemove = { [weak self, weak tab] in
+                guard let self, let tab else { return }
+                self.extraTabs.removeAll { $0 === tab }
+                self.updateExtraChips()
+            }
+            composer.chips.addArrangedSubview(chip)
+            return chip
+        }
+        updateToggle()
+    }
+
+    /// With "summarize pages when opened" on: one summary per newly loaded page.
+    func summarizeIfNew(_ tab: Tab) {
+        guard usePage, contextTab === tab, let url = tab.url, url != summarizedURL, !session.isResponding else { return }
+        summarizedURL = url
+        send("/summarize")
+    }
+
     private func updateColors() {
         // No background: the panel shows the container's color.
     }
@@ -136,15 +196,15 @@ final class AskPanel: NSView {
         if let tab = contextTab {
             pageCard.show(tab)
             pageCard.isHidden = false
-            addPage.isHidden = true
-            composer.placeholder = "Ask a question about this page…"
+            addPage.isHidden = controller?.tabs.filter(\.isWebPage).count ?? 0 < 2
+            composer.placeholder = extraTabs.isEmpty ? "Ask a question about this page…" : "Ask about these pages…"
             emptyTitle.stringValue = "Ask about this page"
             emptySub.stringValue = "Summaries, explanations, or anything else"
         } else {
             emptyTitle.stringValue = "Ask anything"
-            emptySub.stringValue = canAdd ? "Press + to include this page" : "Questions, ideas, writing help"
+            emptySub.stringValue = canAdd ? "Press + to include this page, or type / for shortcuts" : "Questions, ideas, writing help"
             pageCard.isHidden = true
-            addPage.isHidden = !canAdd
+            addPage.isHidden = !canAdd && (controller?.tabs.contains(where: \.isWebPage) != true)
             composer.placeholder = "Ask anything…"
         }
     }
@@ -156,6 +216,11 @@ final class AskPanel: NSView {
 
     private func showWelcome() { empty.isHidden = false }
 
-    private func send(_ question: String) { session.send(question, about: contextTab) }
+    private func send(_ question: String) {
+        let pages = ([contextTab].compactMap { $0 } + extraTabs.filter { controller?.tabs.contains($0) == true })
+        var unique: [Tab] = []
+        for p in pages where !unique.contains(p) { unique.append(p) }
+        session.send(question, about: unique)
+    }
 
 }
