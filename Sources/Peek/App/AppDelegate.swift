@@ -1,0 +1,391 @@
+import AppKit
+import WebKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static var shared: AppDelegate { NSApp.delegate as! AppDelegate }
+
+    private(set) var windows: [BrowserWindowController] = []
+    var recentlyClosed: [URL] = []
+    private var settings: SettingsWindowController?
+    private var cleanTimer: Timer?
+    private let extensionsMenu = NSMenu(title: "Extensions")
+    private let bookmarksMenu = NSMenu(title: "Bookmarks")
+    private var pendingOpenURLs: [URL] = []
+    private var launched = false
+
+    var current: BrowserWindowController? {
+        (NSApp.keyWindow?.windowController as? BrowserWindowController)
+            ?? (NSApp.mainWindow?.windowController as? BrowserWindowController)
+            ?? windows.last
+    }
+
+    private var sessionURL: URL { Prefs.supportDirectory.appendingPathComponent("session.json") }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        ContentBlocker.shared.start()
+        ExtensionManager.shared.loadInstalled()
+        ExtensionManager.shared.installDefaults()
+        restoreSession()
+        if windows.isEmpty { newWindow(nil) }
+        launched = true
+        if !pendingOpenURLs.isEmpty { open(pendingOpenURLs); pendingOpenURLs = [] }
+
+        // Auto-clean checks every few minutes; the check itself is a few comparisons.
+        cleanTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.autoClean()
+                self?.saveSession()
+            }
+        }
+        cleanTimer?.tolerance = 60
+        NSApp.activate()
+    }
+
+    /// Set once quitting starts, so windows closing on the way out don't overwrite the saved session.
+    private var terminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        saveSession()
+        terminating = true
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { if !terminating { saveSession() } }
+    func applicationDidResignActive(_ notification: Notification) { saveSession() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag && windows.isEmpty { newWindow(nil) }
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if launched { open(urls) } else { pendingOpenURLs.append(contentsOf: urls) }
+    }
+
+    private func open(_ urls: [URL]) {
+        let w = current ?? makeWindow(saved: nil, blank: false)
+        for u in urls { w.openTab(url: u) }
+        w.showWindow(nil)
+        NSApp.activate()
+    }
+
+    // MARK: Windows
+
+    @discardableResult
+    private func makeWindow(saved: SavedWindow?, blank: Bool = true) -> BrowserWindowController {
+        let w = BrowserWindowController(saved: saved)
+        windows.append(w)
+        if let last = windows.dropLast().last?.window, saved == nil {
+            w.window?.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))
+        }
+        w.showWindow(nil)
+        return w
+    }
+
+    @objc func newWindow(_ sender: Any?) { makeWindow(saved: nil) }
+
+    /// Registers a window created elsewhere (for example by an extension).
+    func adopt(_ w: BrowserWindowController) {
+        windows.append(w)
+        w.showWindow(nil)
+    }
+
+    func windowClosed(_ w: BrowserWindowController) {
+        windows.removeAll { $0 === w }
+        if !terminating { saveSession() }
+    }
+
+    private func autoClean() {
+        let hours = Prefs.autoCleanHours
+        guard hours > 0 else { return }
+        for w in windows { w.cleanStaleTabs(olderThan: TimeInterval(hours) * 3600) }
+    }
+
+    // MARK: Session
+
+    func syncPinnedTabs() {
+        for window in windows { window.syncPinnedTabs() }
+        saveSession()
+    }
+
+    func saveSession() {
+        let data = try? JSONEncoder().encode(windows.map(\.saved))
+        try? data?.write(to: sessionURL, options: .atomic)
+    }
+
+    private func restoreSession() {
+        guard let data = try? Data(contentsOf: sessionURL),
+              var saved = try? JSONDecoder().decode([SavedWindow].self, from: data) else { return }
+        PinnedTabs.migrate(&saved)
+        for s in saved where !s.tabs.isEmpty { makeWindow(saved: s) }
+    }
+
+    // MARK: Menu actions
+
+    @objc func newTab(_ sender: Any?) { (current ?? makeWindow(saved: nil)).newTab() }
+    @objc func closeTab(_ sender: Any?) {
+        if let w = NSApp.keyWindow, !(w.windowController is BrowserWindowController) { w.performClose(nil); return }
+        if let c = current, let t = c.activeTab { c.closeTabGroup(containing: t) }
+    }
+    @objc func closeWindow(_ sender: Any?) { NSApp.keyWindow?.performClose(nil) }
+    @objc func reopenClosedTab(_ sender: Any?) {
+        guard let u = recentlyClosed.popLast() else { return }
+        (current ?? makeWindow(saved: nil)).openTab(url: u)
+    }
+    @objc func openLocation(_ sender: Any?) { current?.focusAddress() }
+    @objc func reload(_ sender: Any?) { current?.reloadPage() }
+    @objc func hardReload(_ sender: Any?) { current?.activeTab?.webView.reloadFromOrigin() }
+    @objc func goBack(_ sender: Any?) { current?.goBack() }
+    @objc func goForward(_ sender: Any?) { current?.goForward() }
+    @objc func nextTab(_ sender: Any?) { current?.selectAdjacentTab(1) }
+    @objc func previousTab(_ sender: Any?) { current?.selectAdjacentTab(-1) }
+    @objc func selectTabNumber(_ sender: NSMenuItem) { current?.selectTab(at: sender.tag) }
+    @objc func togglePin(_ sender: Any?) { if let c = current, let t = c.activeTab { c.togglePinTabGroup(containing: t) } }
+    @objc func splitTab(_ sender: Any?) { if let c = current, let t = c.activeTab { c.split(t) } }
+    @objc func unsplitTab(_ sender: Any?) { if let c = current, let t = c.activeTab { c.unsplit(t) } }
+    @objc func cleanUpTabs(_ sender: Any?) { current?.closeUnpinnedTabs(except: current?.activeTab) }
+    @objc func ask(_ sender: Any?) { current?.toggleAsk(pageContext: false) }
+    @objc func askPage(_ sender: Any?) { current?.toggleAsk(pageContext: true) }
+    @objc func pictureInPicture(_ sender: Any?) { current?.togglePictureInPicture() }
+    @objc private func toggleBookmark(_ sender: Any?) {
+        guard let tab = current?.activeTab, let url = tab.url, Bookmarks.supports(url) else { return }
+        Bookmarks.toggle(url, title: tab.title)
+    }
+
+    @objc private func openBookmark(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        let browser = current ?? makeWindow(saved: nil)
+        if let tab = browser.activeTab { browser.load(url, in: tab) }
+    }
+    @objc func toggleBlockerForSite(_ sender: Any?) { current?.toggleBlockerForSite() }
+    @objc func zoomIn(_ sender: Any?) { if let wv = current?.activeTab?.webView { wv.pageZoom = min(wv.pageZoom + 0.1, 3) } }
+    @objc func zoomOut(_ sender: Any?) { if let wv = current?.activeTab?.webView { wv.pageZoom = max(wv.pageZoom - 0.1, 0.3) } }
+    @objc func zoomReset(_ sender: Any?) { current?.activeTab?.webView.pageZoom = 1 }
+    @objc func inspect(_ sender: Any?) {
+        // The Web Inspector opens from the page's context menu ("Inspect Element").
+        let a = NSAlert()
+        a.messageText = "Right-click the page and choose Inspect Element."
+        a.runModal()
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        if settings == nil { settings = SettingsWindowController() }
+        settings?.showWindow(nil)
+        settings?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func installFromStore(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Install from the Chrome Web Store"
+        a.informativeText = "Paste the extension's Chrome Web Store link or its ID."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        if let u = current?.activeTab?.url?.absoluteString, ExtensionManager.storeID(from: u) != nil {
+            field.stringValue = u
+        }
+        field.placeholderString = "https://chromewebstore.google.com/detail/…"
+        a.accessoryView = field
+        a.addButton(withTitle: "Install")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let input = field.stringValue
+        Task { @MainActor in
+            do { try await ExtensionManager.shared.installFromStore(input) }
+            catch { Self.show(error, title: "Couldn't install the extension") }
+        }
+    }
+
+    @objc func loadUnpacked(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = "Choose an unpacked extension folder (the one with manifest.json)."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { @MainActor in
+            do { try await ExtensionManager.shared.installUnpacked(url) }
+            catch { Self.show(error, title: "Couldn't load the extension") }
+        }
+    }
+
+    @objc private func extensionToggle(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        Task { @MainActor in
+            do { try await ExtensionManager.shared.setEnabled(id, !(sender.state == .on)) }
+            catch { Self.show(error, title: "Couldn't load the extension") }
+        }
+    }
+    @objc private func extensionOptions(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        ExtensionManager.shared.openOptions(id)
+    }
+    @objc private func extensionPin(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        ExtensionManager.shared.togglePin(id)
+    }
+    @objc private func extensionRemove(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        let a = NSAlert()
+        a.messageText = "Remove \(sender.menu?.title ?? "this extension")?"
+        a.informativeText = "Its files and saved data are deleted."
+        a.addButton(withTitle: "Remove")
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { ExtensionManager.shared.remove(id) }
+    }
+
+    static func show(_ error: Error, title: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = error.localizedDescription
+        a.runModal()
+    }
+
+    // MARK: Menu bar
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === bookmarksMenu {
+            menu.removeAllItems()
+            let entries = Bookmarks.entries
+            let url = current?.activeTab?.url
+            let saved = entries.contains { $0.url == url }
+            menu.addItem(item(saved ? "Remove Bookmark for This Page" : "Bookmark This Page",
+                              #selector(toggleBookmark(_:)), "d", [.command, .shift]))
+            if !entries.isEmpty { menu.addItem(.separator()) }
+            for entry in entries {
+                let link = item(entry.title, #selector(openBookmark(_:)), "")
+                link.representedObject = entry.url
+                menu.addItem(link)
+            }
+            return
+        }
+        guard menu === extensionsMenu else { return }
+        menu.removeAllItems()
+        menu.addItem(item("Install from Chrome Web Store…", #selector(installFromStore(_:)), ""))
+        menu.addItem(item("Load Unpacked Extension…", #selector(loadUnpacked(_:)), ""))
+        let installed = ExtensionManager.shared.installed
+        if !installed.isEmpty { menu.addItem(.separator()) }
+        for ext in installed {
+            let sub = NSMenu(title: ext.name)
+            let toggle = NSMenuItem(title: "Enabled", action: #selector(extensionToggle(_:)), keyEquivalent: "")
+            toggle.state = ext.enabled ? .on : .off
+            let options = NSMenuItem(title: "Options…", action: #selector(extensionOptions(_:)), keyEquivalent: "")
+            let pinned = ExtensionManager.shared.isPinned(ext.id)
+            let pin = NSMenuItem(title: pinned ? "Unpin from Toolbar" : "Pin to Toolbar",
+                                 action: #selector(extensionPin(_:)), keyEquivalent: "")
+            let remove = NSMenuItem(title: "Remove…", action: #selector(extensionRemove(_:)), keyEquivalent: "")
+            for i in [toggle, pin, options, remove] { i.target = self; i.representedObject = ext.id; sub.addItem(i) }
+            options.isEnabled = ExtensionManager.shared.hasOptions(ext.id)
+            let parent = NSMenuItem(title: ext.name, action: nil, keyEquivalent: "")
+            if let errors = ExtensionManager.shared.loadErrors[ext.id] { parent.toolTip = errors }
+            parent.submenu = sub
+            menu.addItem(parent)
+        }
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.keyEquivalentModifierMask = mods
+        i.target = self
+        return i
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About Peek", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Settings…", #selector(showSettings(_:)), ","))
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Peek", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Peek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = NSMenu(title: "File")
+        file.addItem(item("New Tab", #selector(newTab(_:)), "t"))
+        file.addItem(item("New Window", #selector(newWindow(_:)), "n"))
+        file.addItem(item("Open Location", #selector(openLocation(_:)), "l"))
+        file.addItem(.separator())
+        file.addItem(item("Reopen Closed Tab", #selector(reopenClosedTab(_:)), "t", [.command, .shift]))
+        file.addItem(item("Close Tab", #selector(closeTab(_:)), "w"))
+        file.addItem(item("Close Window", #selector(closeWindow(_:)), "w", [.command, .shift]))
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(redo)
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let view = NSMenu(title: "View")
+        view.addItem(item("Reload Page", #selector(reload(_:)), "r"))
+        view.addItem(item("Reload Without Cache", #selector(hardReload(_:)), "r", [.command, .shift]))
+        view.addItem(.separator())
+        view.addItem(item("Zoom In", #selector(zoomIn(_:)), "+"))
+        view.addItem(item("Zoom Out", #selector(zoomOut(_:)), "-"))
+        view.addItem(item("Actual Size", #selector(zoomReset(_:)), "0"))
+        view.addItem(item("Toggle Picture in Picture", #selector(pictureInPicture(_:)), "p", [.command, .option]))
+        view.addItem(.separator())
+        view.addItem(item("Ask", #selector(ask(_:)), "e"))
+        view.addItem(item("Ask on This Page", #selector(askPage(_:)), "e", [.command, .shift]))
+        view.addItem(.separator())
+        view.addItem(item("Toggle Blocker for This Site", #selector(toggleBlockerForSite(_:)), "b", [.command, .shift]))
+        view.addItem(.separator())
+        let fs = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fs.keyEquivalentModifierMask = [.command, .control]
+        view.addItem(fs)
+
+        let history = NSMenu(title: "History")
+        history.addItem(item("Back", #selector(goBack(_:)), "["))
+        history.addItem(item("Forward", #selector(goForward(_:)), "]"))
+
+        let tabs = NSMenu(title: "Tabs")
+        tabs.addItem(item("Pin Tab", #selector(togglePin(_:)), "d"))
+        tabs.addItem(item("Split with New Tab", #selector(splitTab(_:)), "s", [.command, .option]))
+        tabs.addItem(item("Exit Split View", #selector(unsplitTab(_:)), ""))
+        tabs.addItem(item("Clean Up Unpinned Tabs", #selector(cleanUpTabs(_:)), "k", [.command, .shift]))
+        tabs.addItem(.separator())
+        tabs.addItem(item("Next Tab", #selector(nextTab(_:)), "]", [.command, .shift]))
+        tabs.addItem(item("Previous Tab", #selector(previousTab(_:)), "[", [.command, .shift]))
+        let ctrlTab = item("Next Tab", #selector(nextTab(_:)), "\t", .control)
+        ctrlTab.isHidden = true
+        ctrlTab.allowsKeyEquivalentWhenHidden = true
+        tabs.addItem(ctrlTab)
+        let ctrlShiftTab = item("Previous Tab", #selector(previousTab(_:)), "\t", [.control, .shift])
+        ctrlShiftTab.isHidden = true
+        ctrlShiftTab.allowsKeyEquivalentWhenHidden = true
+        tabs.addItem(ctrlShiftTab)
+        tabs.addItem(.separator())
+        for n in 1...9 {
+            let i = item(n == 9 ? "Last Tab" : "Tab \(n)", #selector(selectTabNumber(_:)), "\(n)")
+            i.tag = n - 1
+            tabs.addItem(i)
+        }
+
+        extensionsMenu.delegate = self
+        bookmarksMenu.delegate = self
+        bookmarksMenu.addItem(item("Bookmark This Page", #selector(toggleBookmark(_:)), "d", [.command, .shift]))
+
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
+
+        for (title, menu) in [("Peek", appMenu), ("File", file), ("Edit", edit), ("View", view), ("History", history),
+                              ("Bookmarks", bookmarksMenu),
+                              ("Tabs", tabs), ("Extensions", extensionsMenu), ("Window", window)] {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            top.submenu = menu
+            main.addItem(top)
+        }
+        NSApp.mainMenu = main
+    }
+}

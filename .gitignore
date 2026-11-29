@@ -1,0 +1,15 @@
+.build/
+build/
+.DS_Store
+
+# Local settings and signing material
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+xcuserdata/

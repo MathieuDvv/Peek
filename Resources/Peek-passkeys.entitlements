@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Lets WKWebView create and use passkeys (WebAuthn) for any website. Apple must grant this
+         to the app ID; it only works when signed with a provisioning profile that includes it. -->
+    <key>com.apple.developer.web-browser.public-key-credential</key>
+    <true/>
+    <key>com.apple.developer.web-browser</key>
+    <true/>
+</dict>
+</plist>
