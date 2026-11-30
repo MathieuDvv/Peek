@@ -19,6 +19,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge '$ICON_OUTPUT/IconInfo.plist'" "$APP/Contents/Info.plist"
+# A build number that grows with every commit: macOS caches app icons per bundle version, so an
+# unchanged number keeps showing the old icon in the Dock and Finder after an update.
+BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+git diff --quiet HEAD 2>/dev/null || BUILD_NUMBER="$BUILD_NUMBER.$(date +%s)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
 cp "$ICON_OUTPUT/Assets.car" "$ICON_OUTPUT/Peek.icns" "$ICON/Assets/PeekMark.svg" Resources/PeekGlyph.svg "$APP/Contents/Resources/"
 cp "$BIN" "$APP/Contents/MacOS/Peek"
 strip -x "$APP/Contents/MacOS/Peek"
