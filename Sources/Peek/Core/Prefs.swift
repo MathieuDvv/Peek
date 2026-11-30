@@ -11,21 +11,32 @@ extension Notification.Name {
 enum Prefs {
     private static let d = UserDefaults.standard
 
+    /// Reads a switch, accepting both stored booleans and text such as a `-key NO` launch argument,
+    /// which arrives as the string "NO" and would otherwise read as unset.
+    private static func flag(_ key: String, default value: Bool) -> Bool {
+        d.object(forKey: key) == nil ? value : d.bool(forKey: key)
+    }
+
+    /// Reads a number the same way, so `-key 0` works as a launch argument.
+    private static func number(_ key: String, default value: Int) -> Int {
+        d.object(forKey: key) == nil ? value : d.integer(forKey: key)
+    }
+
     /// Unpinned tabs not used for this many hours are closed. 0 turns auto-clean off.
     static var autoCleanHours: Int {
-        get { d.object(forKey: "autoCleanHours") as? Int ?? 12 }
+        get { number("autoCleanHours", default: 12) }
         set { d.set(newValue, forKey: "autoCleanHours") }
     }
 
     /// Tabs not looked at for this many minutes are put to sleep (unloaded until shown). 0 turns it off.
     static var sleepMinutes: Int {
-        get { d.object(forKey: "sleepMinutes") as? Int ?? 15 }
+        get { number("sleepMinutes", default: 15) }
         set { d.set(newValue, forKey: "sleepMinutes") }
     }
 
     /// Links from other apps open in a small Little Peek window instead of a tab.
     static var littlePeek: Bool {
-        get { d.object(forKey: "littlePeek") as? Bool ?? true }
+        get { flag("littlePeek", default: true) }
         set { d.set(newValue, forKey: "littlePeek") }
     }
 
@@ -37,12 +48,12 @@ enum Prefs {
 
     /// With the Chat panel open on a page, summarize each newly opened page automatically.
     static var summarizeOnOpen: Bool {
-        get { d.object(forKey: "summarizeOnOpen") as? Bool ?? false }
+        get { flag("summarizeOnOpen", default: false) }
         set { d.set(newValue, forKey: "summarizeOnOpen") }
     }
 
     static var blockerEnabled: Bool {
-        get { d.object(forKey: "blockerEnabled") as? Bool ?? true }
+        get { flag("blockerEnabled", default: true) }
         set { d.set(newValue, forKey: "blockerEnabled") }
     }
 
@@ -86,7 +97,7 @@ enum Prefs {
 
     /// Lets Ask and Chat search the web and cite their sources.
     static var webSearchEnabled: Bool {
-        get { d.object(forKey: "webSearchEnabled") as? Bool ?? true }
+        get { flag("webSearchEnabled", default: true) }
         set { d.set(newValue, forKey: "webSearchEnabled") }
     }
 

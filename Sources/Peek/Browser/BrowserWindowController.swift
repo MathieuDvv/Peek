@@ -309,6 +309,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return tab
     }
 
+    /// Opens several pages at once, as when another app hands over a batch of links. All the tabs go in
+    /// first and the last one is selected once, so the strip, panes and toolbar update a single time
+    /// instead of once per link. The selected page starts loading before the background ones.
+    @discardableResult
+    func openTabs(urls: [URL]) -> [Tab] {
+        guard let lastURL = urls.last else { return [] }
+        if urls.count == 1 { return [openTab(url: lastURL)] }
+        let opened = urls.map { _ in Tab(dataStore: dataStore) }
+        for tab in opened {
+            tab.window = self
+            tabs.append(tab)
+            if !isPrivateWindow { ExtensionManager.shared.controller.didOpenTab(tab) }
+        }
+        let front = opened[opened.count - 1]
+        front.load(lastURL)
+        select(front)
+        for (tab, url) in zip(opened.dropLast(), urls.dropLast()) { tab.load(url) }
+        return opened
+    }
+
     func newTab() {
         openTab(url: nil)
     }

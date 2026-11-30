@@ -40,7 +40,10 @@ final class ContentBlocker {
         set { UserDefaults.standard.set(newValue, forKey: "filterListIDs") }
     }
 
+    /// Loads the compiled lists, downloading and compiling them first if needed. Does nothing while the
+    /// blocker is off, so turning it off also skips the download and the compile.
     func start() {
+        guard Prefs.blockerEnabled, lists.isEmpty, !isUpdating else { return }
         let ids = storedIDs
         guard !ids.isEmpty, Prefs.filtersVersion == Self.converterVersion else { update(force: true); return }
         var loaded: [WKContentRuleList?] = Array(repeating: nil, count: ids.count)

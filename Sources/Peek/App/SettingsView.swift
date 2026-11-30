@@ -521,6 +521,7 @@ final class SettingsView: NSView {
 
     @objc private func blockerChanged() {
         Prefs.blockerEnabled = blockerSwitch.state == .on
+        ContentBlocker.shared.start()
         ContentBlocker.shared.reapplyAll()
         NotificationCenter.default.post(name: .blockerStatusDidChange, object: nil)
     }

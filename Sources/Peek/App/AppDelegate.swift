@@ -87,8 +87,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if launched { open(urls) } else { pendingOpenURLs.append(contentsOf: urls) }
+        guard launched else { pendingOpenURLs.append(contentsOf: urls); return }
+        // Web links arrive one Apple event per link, so a batch opened from another app shows up as a
+        // run of separate calls. Gather them briefly and open them together.
+        let first = incomingURLs.isEmpty
+        incomingURLs.append(contentsOf: urls)
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [self] in
+            let batch = incomingURLs
+            incomingURLs = []
+            open(batch)
+        }
     }
+
+    /// Links handed over by other apps in the last moment, opened together as one batch.
+    private var incomingURLs: [URL] = []
 
     private func open(_ urls: [URL]) {
         // Links from other apps open in a Little Peek window (promote it to a tab to keep it), when on.
@@ -100,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         restoreBrowserIfNeeded()
         let w = current.flatMap { $0.isPrivateWindow ? nil : $0 } ?? makeWindow(saved: nil, blank: false)
-        for u in remaining { w.openTab(url: u) }
+        w.openTabs(urls: remaining)
         w.showWindow(nil)
         NSApp.activate()
     }
