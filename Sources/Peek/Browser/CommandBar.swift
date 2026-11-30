@@ -6,15 +6,23 @@ import AppKit
 final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private weak var controller: BrowserWindowController?
     private let panel: KeyPanel
-    private let card = NSVisualEffectView()
-    private let tint = NSView()
+    /// The surface: Peek's page color, with the container's continuous corners.
+    private let card = NSView()
+    /// The query field sits in a capsule, like Quick Peek and the new tab page's box.
+    private let capsule = NSView()
+    private let mark = NSImageView()
     private let field = NSTextField()
+    private let go = MetallicButton()
     private let list = NSStackView()
+    private let footer = NSTextField(labelWithString: "")
     private var rows: [SuggestionRow] = []
     private var selected = 0
     private var engine: [String] = []
     private var task: Task<Void, Never>?
     private static let width: CGFloat = 640
+    private static let capsuleHeight: CGFloat = 48
+    private static let rowHeight: CGFloat = 36
+    private static let footerHeight: CGFloat = 30
 
     struct Command {
         let title: String
@@ -32,19 +40,23 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.delegate = self
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none
 
-        card.material = .popover
-        card.blendingMode = .behindWindow
-        card.state = .active
         card.wantsLayer = true
-        card.layer?.cornerRadius = 16
+        card.layer?.cornerRadius = Chrome.containerRadius + 4
         card.layer?.cornerCurve = .continuous
         card.layer?.masksToBounds = true
         card.layer?.borderWidth = 0.5
-        tint.wantsLayer = true
 
-        field.font = .systemFont(ofSize: 20)
+        capsule.wantsLayer = true
+        capsule.layer?.cornerRadius = Self.capsuleHeight / 2
+        capsule.layer?.cornerCurve = .continuous
+
+        mark.image = .newTabMark
+        mark.imageScaling = .scaleProportionallyUpOrDown
+        mark.setAccessibilityElement(false)
+
+        field.font = .systemFont(ofSize: 18)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -53,37 +65,68 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.setAccessibilityLabel("Command bar")
-        let glass = NSImageView(image: HugeIcon.search.image(size: 20, stroke: 1.7))
-        glass.contentTintColor = .secondaryLabelColor
-        let top = NSStackView(views: [glass, field])
-        top.spacing = 12
-        top.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 12, right: 18)
-        let divider = NSBox()
-        divider.boxType = .separator
+
+        go.icon = HugeIcon.arrowUp.image(size: 15, stroke: 2, label: "Run")
+        go.target = self
+        go.action = #selector(runSelected)
+        go.toolTip = "Run (↩)"
+        go.setAccessibilityLabel("Run")
+        go.isHidden = true
+
         list.orientation = .vertical
-        list.spacing = 2
+        list.spacing = 0
         list.alignment = .leading
-        list.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 8, right: 8)
+        list.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 4, right: 8)
         list.setAccessibilityRole(.list)
-        let column = NSStackView(views: [top, divider, list])
-        column.orientation = .vertical
-        column.spacing = 0
-        column.alignment = .leading
-        for v in [tint, column] as [NSView] {
+
+        footer.font = .systemFont(ofSize: 11)
+        footer.attributedStringValue = Self.hints()
+
+        for v in [mark, field, go] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            capsule.addSubview(v)
+        }
+        for v in [capsule, list, footer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            tint.topAnchor.constraint(equalTo: card.topAnchor), tint.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            tint.leadingAnchor.constraint(equalTo: card.leadingAnchor), tint.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            column.topAnchor.constraint(equalTo: card.topAnchor),
-            column.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            column.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            top.widthAnchor.constraint(equalTo: column.widthAnchor),
-            divider.widthAnchor.constraint(equalTo: column.widthAnchor),
-            list.widthAnchor.constraint(equalTo: column.widthAnchor),
+            capsule.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
+            capsule.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
+            capsule.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
+            capsule.heightAnchor.constraint(equalToConstant: Self.capsuleHeight),
+            mark.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: 16),
+            mark.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            mark.widthAnchor.constraint(equalToConstant: 18),
+            mark.heightAnchor.constraint(equalToConstant: 18),
+            field.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 12),
+            field.trailingAnchor.constraint(equalTo: go.leadingAnchor, constant: -10),
+            field.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            go.trailingAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -8),
+            go.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            go.widthAnchor.constraint(equalToConstant: 32),
+            go.heightAnchor.constraint(equalToConstant: 32),
+            list.topAnchor.constraint(equalTo: capsule.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            footer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            footer.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
+            footer.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -9),
         ])
         panel.contentView = card
+    }
+
+    /// "↑↓ Select   ↩ Run   esc Close", keys in the label color and words in gray.
+    private static func hints() -> NSAttributedString {
+        let s = NSMutableAttributedString()
+        for (i, (key, word)) in [("↑↓", "Select"), ("↩", "Run"), ("esc", "Close")].enumerated() {
+            if i > 0 { s.append(NSAttributedString(string: "     ")) }
+            s.append(NSAttributedString(string: key, attributes: [.foregroundColor: NSColor.secondaryLabelColor,
+                                                                  .font: NSFont.systemFont(ofSize: 11, weight: .semibold)]))
+            s.append(NSAttributedString(string: " " + word, attributes: [.foregroundColor: NSColor.tertiaryLabelColor,
+                                                                         .font: NSFont.systemFont(ofSize: 11)]))
+        }
+        return s
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -92,15 +135,24 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let parent = controller?.window else { return }
         panel.appearance = parent.effectiveAppearance
         card.effectiveAppearance.performAsCurrentDrawingAppearance {
+            card.layer?.backgroundColor = Chrome.page.cgColor
             card.layer?.borderColor = NSColor.separatorColor.cgColor
-            tint.layer?.backgroundColor = Chrome.card.withAlphaComponent(0.88).cgColor
+            capsule.layer?.backgroundColor = Chrome.card.cgColor
+            mark.contentTintColor = .secondaryLabelColor
+            field.textColor = .labelColor
         }
+        let appearing = !panel.isVisible
         field.stringValue = ""
         engine = []
-        rebuild()
-        if !panel.isVisible { parent.addChildWindow(panel, ordered: .above) }
+        rebuild(animated: false)
+        if appearing { parent.addChildWindow(panel, ordered: .above) }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        if appearing, let layer = card.layer, BrowserMotion.enabled(for: card) {
+            // Drops in a few points and settles, like the Quick Peek bar.
+            BrowserMotion.animate(layer, keyPath: "opacity", from: 0, to: 1, duration: 0.16)
+            BrowserMotion.animate(layer, keyPath: "transform.translation.y", from: 8, to: 0, duration: 0.26)
+        }
     }
 
     func hide() {
@@ -116,7 +168,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private var query: String { field.stringValue.trimmingCharacters(in: .whitespaces) }
 
-    private func rebuild() {
+    private func rebuild(animated: Bool = true) {
         guard let controller else { return }
         let q = query
         var specs: [SuggestionRow.Spec] = []
@@ -156,6 +208,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if row.superview !== list {
                 list.insertArrangedSubview(row, at: i)
                 row.widthAnchor.constraint(equalTo: list.widthAnchor, constant: -16).isActive = true
+                if animated { BrowserMotion.fadeIn(row, offset: -3) }
             } else if list.arrangedSubviews.firstIndex(of: row) != i {
                 list.removeArrangedSubview(row)
                 list.insertArrangedSubview(row, at: i)
@@ -163,8 +216,9 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         rows = next
         list.isHidden = rows.isEmpty
+        BrowserMotion.setHidden(query.isEmpty, go, pop: true)
         select(0)
-        position()
+        position(animated: animated)
     }
 
     private static func spec(_ c: Command, index: Int) -> SuggestionRow.Spec {
@@ -176,15 +230,31 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func select(_ i: Int) {
         selected = rows.isEmpty ? 0 : max(0, min(i, rows.count - 1))
         for (j, row) in rows.enumerated() { row.isSelected = j == selected }
+        if rows.indices.contains(selected) {
+            go.toolTip = "\(rows[selected].verb) (↩)"
+            go.setAccessibilityLabel(rows[selected].verb)
+        }
     }
 
-    private func position() {
+    @objc private func runSelected() { run(selected) }
+
+    /// Keeps the top edge fixed; the height follows the rows, easing when the panel is already up so
+    /// results arriving while typing don't make it jump.
+    private func position(animated: Bool) {
         guard let parent = controller?.window else { return }
-        let height = 60 + (rows.isEmpty ? 0 : CGFloat(rows.count) * 38 + 14)
+        let height = 8 + Self.capsuleHeight + (rows.isEmpty ? 6 : CGFloat(rows.count) * Self.rowHeight + 10) + Self.footerHeight
         let frame = parent.frame
         let width = min(Self.width, frame.width - 40)
-        panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.maxY - 110 - height, width: width, height: height),
-                       display: true)
+        let target = NSRect(x: frame.midX - width / 2, y: frame.maxY - 110 - height, width: width, height: height)
+        guard animated, panel.isVisible, panel.frame != target, BrowserMotion.enabled(for: card) else {
+            panel.setFrame(target, display: true)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = BrowserMotion.timing
+            panel.animator().setFrame(target, display: true)
+        }
     }
 
     // MARK: Typing

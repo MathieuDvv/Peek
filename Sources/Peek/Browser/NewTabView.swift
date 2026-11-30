@@ -22,7 +22,7 @@ extension NSImage {
         }
 }
 
-/// The new tab page: bookmarks along the top, the Peek sphere, and a bare caret in the middle of a
+/// The new tab page: bookmarks along the top, the Peek sphere slowly turning, and a bare caret in the middle of a
 /// vignetted page (black edges in dark mode, white in light). Typing searches, opens or asks Chat.
 final class NewTabView: NSView {
     private weak var controller: BrowserWindowController?
@@ -30,7 +30,7 @@ final class NewTabView: NSView {
     let composer = OmniboxView()
     private let bookmarkBar = NSScrollView()
     private let bookmarks = NSStackView()
-    private let logo = NSImageView()
+    private let logo = GlobeView()
     private let vignette = VignetteView()
     private var attached: [Tab] = []
     private let addChip = ChipView(title: "Add tabs", image: HugeIcon.add.image(size: 14))
@@ -53,10 +53,6 @@ final class NewTabView: NSView {
         addChip.setAccessibilityLabel("Add an open tab to the question")
         composer.onAction = { [weak self] action in self?.run(action) }
         composer.hostTab = tab
-
-        logo.image = .peekMark
-        logo.imageScaling = .scaleProportionallyUpOrDown
-        logo.setAccessibilityLabel("Peek")
 
         for v in [vignette, bookmarkBar, logo, composer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -93,7 +89,7 @@ final class NewTabView: NSView {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             layer?.backgroundColor = Chrome.page.cgColor
             vignette.needsDisplay = true
-            logo.contentTintColor = NSColor.labelColor.withAlphaComponent(dark ? 0.9 : 0.85)
+            logo.tint = NSColor.labelColor.withAlphaComponent(dark ? 0.9 : 0.85)
         }
     }
 
