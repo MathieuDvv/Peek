@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Tab workload</title>
+<style>body{font:16px system-ui}#grid{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}article{contain:content;outline:1px solid #ddd}canvas{position:absolute;top:0;right:0;width:160px;height:90px}</style>
+<h1>Tab workload</h1><canvas width=800 height=450></canvas><section id=grid></section>
+<script>
+const q = new URLSearchParams(location.search);
+document.title = 'Stress tab ' + q.get('tab');
+const report = (phase, obj) => navigator.sendBeacon('/report', JSON.stringify({kind:'stress', run:q.get('run'), tab:q.get('tab'), phase, ...obj}));
+window.addEventListener('error', ({message}) => report('error',{message}));
+const started = performance.now();
+const payload = new Uint8Array(q.has('probe') ? 4096 : 12 * 1024 * 1024);
+for (let i=0; i<payload.length; i+=4096) payload[i] = i / 4096 % 251;
+window.retainedPayload = payload;
+const grid = document.querySelector('#grid');
+for (let i=0; i<240; i++) {
+  const cell = document.createElement('article');
+  cell.textContent = 'Item ' + i;
+  grid.append(cell);
+}
+const ctx = document.querySelector('canvas').getContext('2d');
+for (let i=0; i<240; i++) {
+  ctx.fillStyle = `hsl(${i*11} 50% 50%)`;
+  ctx.fillRect(i*23%800, i*31%450, 60, 55);
+}
+report('loaded', {setupMs:performance.now()-started, visible:!document.hidden, viewport:[innerWidth,innerHeight], ua:navigator.userAgent});
+let tested = false;
+function maybeProbe() {
+  if (!q.has('probe') || document.hidden || tested) return;
+  tested = true;
+  requestAnimationFrame(async () => {
+    report('first-frame', {pageMs:performance.now()-started});
+    const frames=[];
+    let previous=performance.now();
+    for(let i=0; i<45; i++) {
+      await new Promise(requestAnimationFrame);
+      grid.children[i].textContent += ' updated';
+      grid.children[i].style.padding = `${i%6}px`;
+      void grid.offsetHeight;
+      ctx.fillRect(i*9, i*4, 70, 30);
+      const now=performance.now();
+      frames.push(now-previous); previous=now;
+    }
+    report('frames', {frames, visible:!document.hidden, viewport:[innerWidth,innerHeight], retainedChecksum:payload[0]});
+  });
+}
+document.addEventListener('visibilitychange',maybeProbe);
+maybeProbe();
+</script>

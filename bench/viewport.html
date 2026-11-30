@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Viewport</title>
+<style>html,body{margin:0;height:100%;font:24px system-ui;display:grid;place-items:center}</style>
+<p id=size></p>
+<script>
+// Reports the page area on load and after every resize, so the harness can size the window to match.
+const run = new URLSearchParams(location.search).get('run');
+let last = '';
+function report() {
+  const size = innerWidth + '×' + innerHeight;
+  document.querySelector('#size').textContent = size;
+  if (size === last) return;
+  last = size;
+  navigator.sendBeacon('/report', JSON.stringify({kind:'viewport', run, tab:'viewport', phase:'viewport',
+                                                  viewport:[innerWidth, innerHeight]}));
+}
+addEventListener('resize', report);
+setInterval(report, 200);
+report();
+</script>
