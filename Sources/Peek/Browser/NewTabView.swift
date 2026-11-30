@@ -32,6 +32,8 @@ final class NewTabView: NSView {
     private let bookmarks = NSStackView()
     private let logo = GlobeView()
     private let vignette = VignetteView()
+    /// Private windows only: says that nothing here is kept.
+    private let privateNote = NSTextField(labelWithString: "")
     private var attached: [Tab] = []
     private let addChip = ChipView(title: "Add tabs", image: HugeIcon.add.image(size: 14))
 
@@ -54,7 +56,25 @@ final class NewTabView: NSView {
         composer.onAction = { [weak self] action in self?.run(action) }
         composer.hostTab = tab
 
-        for v in [vignette, bookmarkBar, logo, composer] as [NSView] {
+        // Private windows: always the dark, pure black page, so a private window is obvious at a glance.
+        let isPrivate = controller.isPrivateWindow
+        if isPrivate {
+            appearance = NSAppearance(named: .darkAqua)
+            vignette.isPrivate = true
+            let note = NSMutableAttributedString()
+            let icon = NSTextAttachment()
+            icon.image = HugeIcon.incognito.image(size: 14, stroke: 1.6)
+            icon.bounds = NSRect(x: 0, y: -2.5, width: 14, height: 14)
+            note.append(NSAttributedString(attachment: icon))
+            note.append(NSAttributedString(string: "  Private window · history, cookies, and site data are forgotten when it closes"))
+            note.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 12)],
+                               range: NSRange(location: 0, length: note.length))
+            privateNote.attributedStringValue = note
+            privateNote.alignment = .center
+            privateNote.lineBreakMode = .byTruncatingTail
+        }
+        privateNote.isHidden = !isPrivate
+        for v in [vignette, bookmarkBar, logo, composer, privateNote] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -76,6 +96,9 @@ final class NewTabView: NSView {
             logo.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 4),
             logo.widthAnchor.constraint(equalToConstant: 150),
             logo.heightAnchor.constraint(equalTo: logo.widthAnchor),
+            privateNote.centerXAnchor.constraint(equalTo: centerXAnchor),
+            privateNote.topAnchor.constraint(equalTo: composer.bottomAnchor, constant: 18),
+            privateNote.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
         ])
         updateColors()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBookmarks),
@@ -87,7 +110,7 @@ final class NewTabView: NSView {
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            layer?.backgroundColor = Chrome.page.cgColor
+            layer?.backgroundColor = (vignette.isPrivate ? NSColor.black : Chrome.page).cgColor
             vignette.needsDisplay = true
             logo.tint = NSColor.labelColor.withAlphaComponent(dark ? 0.9 : 0.85)
         }
@@ -191,8 +214,15 @@ final class NewTabView: NSView {
 final class VignetteView: NSView {
     override var isOpaque: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// A private window's page: flat black, no glow.
+    var isPrivate = false { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
+        if isPrivate {
+            NSColor.black.setFill()
+            bounds.fill()
+            return
+        }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         // Light mode: a near-white middle warming to a soft orange at the edges (and in the tab above).
         let center = dark ? NSColor(white: 0.13, alpha: 1) : NSColor(srgbRed: 1, green: 0.985, blue: 0.97, alpha: 1)

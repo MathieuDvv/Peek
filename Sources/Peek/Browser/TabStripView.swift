@@ -51,6 +51,9 @@ final class TabStripView: NSView {
     private weak var draggedItem: TabItemView?
     private var draggedCenter: CGFloat = 0
     private let newTabButton = HoverButton()
+    /// Private windows: an incognito mark right after the window controls.
+    private let privateMark = NSImageView()
+    private static let privateMarkSize: CGFloat = 18
     /// Always shown, left of the new tab button.
     let downloads = DownloadsButton()
     /// The window's Space, shown once there is more than one; click for the Spaces menu.
@@ -66,7 +69,11 @@ final class TabStripView: NSView {
     /// Room for the traffic-light buttons.
     private static let defaultInset: CGFloat = 78
     var usesFullScreenInset = false { didSet { needsLayout = true } }
+    /// Where tabs start: after the window controls, and after the incognito mark in a private window.
     private var leadingInset: CGFloat {
+        windowControlsEnd + (controller?.isPrivateWindow == true ? Self.privateMarkSize + 10 : 0)
+    }
+    private var windowControlsEnd: CGFloat {
         if usesFullScreenInset { return 12 }
         guard let zoom = window?.standardWindowButton(.zoomButton), zoom.window === window,
               !zoom.isHiddenOrHasHiddenAncestor else { return Self.defaultInset }
@@ -89,6 +96,12 @@ final class TabStripView: NSView {
         addSubview(newTabButton)
         downloads.tint = .secondaryLabelColor
         addSubview(downloads)
+        privateMark.image = HugeIcon.incognito.image(size: Self.privateMarkSize, stroke: 1.6)
+        privateMark.contentTintColor = .secondaryLabelColor
+        privateMark.toolTip = "Private Window"
+        privateMark.setAccessibilityLabel("Private window")
+        privateMark.isHidden = true
+        addSubview(privateMark)
         spaceButton.imagePosition = .imageLeading
         spaceButton.imageHugsTitle = true
         spaceButton.horizontalPadding = 8
@@ -318,18 +331,33 @@ final class TabStripView: NSView {
                                                       height: h - TabItemView.pillTop - TabItemView.pillBottomInset)]
         if !pinned.isEmpty { x += gap }
 
-        // The new tab button always sits at the right edge.
+        privateMark.isHidden = !controller.isPrivateWindow
+        if controller.isPrivateWindow {
+            let side = Self.privateMarkSize
+            privateMark.frame = NSRect(x: windowControlsEnd + 2, y: top + TabItemView.contentMid(h) - side / 2,
+                                       width: side, height: side)
+        }
+
+        // The new tab button sits at the right edge, or (a setting) right after the last tab, in which case
+        // downloads takes the edge slot.
         let plus: CGFloat = 28
+        let afterTabs = Prefs.newTabButtonAfterTabs
         // Same right margin as the toolbar's and the Chat panel's last button (card inset + the toolbar's
         // edge), and the toolbar's 4pt spacing, so the strip's buttons line up with the icons below them.
-        newTabButton.frame = NSRect(x: bounds.width - Chrome.inset - NavBarView.edge - plus, y: top + TabItemView.contentMid(h) - 14,
-                                    width: plus, height: 28)
-        downloads.frame = newTabButton.frame.offsetBy(dx: -(plus + 4), dy: 0)
+        let edgeSlot = NSRect(x: bounds.width - Chrome.inset - NavBarView.edge - plus, y: top + TabItemView.contentMid(h) - 14,
+                              width: plus, height: 28)
+        if afterTabs {
+            downloads.frame = edgeSlot
+        } else {
+            newTabButton.frame = edgeSlot
+            downloads.frame = edgeSlot.offsetBy(dx: -(plus + 4), dy: 0)
+        }
         if !spaceButton.isHidden {
             let w = min(140, ceil(spaceButton.intrinsicContentSize.width))
             spaceButton.frame = NSRect(x: downloads.frame.minX - 6 - w, y: downloads.frame.minY, width: w, height: 28)
         }
-        let available = trailingControlsMinX - 8 - x
+        // After the tabs, the button needs its room in the row too.
+        let available = trailingControlsMinX - 8 - x - (afterTabs ? plus + gap : 0)
         // When even icon-sized tabs don't fit, the ones that don't are hidden (they stay in the chevron's
         // menu); the active tab always keeps a slot.
         let minWidth: CGFloat = 44
@@ -352,6 +380,10 @@ final class TabStripView: NSView {
             let width = tab.splitTabs == nil ? standardWidth : splitWidth
             place(tab, at: NSRect(x: x - f, y: top, width: width + 2 * f, height: h))
             x += width + gap
+        }
+        if afterTabs {
+            newTabButton.frame = NSRect(x: min(x, trailingControlsMinX - 8 - plus), y: edgeSlot.minY,
+                                        width: plus, height: 28)
         }
         needsDisplay = true
     }

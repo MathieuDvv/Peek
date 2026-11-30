@@ -104,6 +104,7 @@ final class BrowserPane: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateOverlay() {
+        defer { updateTroubleBanner() }
         let wanted: NSView? = tab.answer ?? tab.settingsPage ?? tab.historyPage ?? tab.readerPage
             ?? (tab.isBlank ? newTabPage : nil)
         guard overlay !== wanted else { return }
@@ -116,6 +117,38 @@ final class BrowserPane: NSView {
         }
         tab.webView.isHidden = wanted != nil
         overlay = wanted
+    }
+
+    // MARK: Crashed or frozen page
+
+    private var troubleBanner: PageTroubleBanner?
+
+    /// Shows the banner while the page keeps crashing or has stopped responding.
+    private func updateTroubleBanner() {
+        guard let trouble = tab.trouble, overlay == nil else {
+            if let banner = troubleBanner {
+                troubleBanner = nil
+                BrowserMotion.setHidden(true, banner)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { banner.removeFromSuperview() }
+            }
+            return
+        }
+        let banner = troubleBanner ?? {
+            let banner = PageTroubleBanner()
+            banner.onReload = { [weak self] in self?.tab.recoverPage(); self?.focus() }
+            banner.onWait = { [weak self] in self?.tab.waitForPage() }
+            banner.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(banner, positioned: .above, relativeTo: nil)
+            NSLayoutConstraint.activate([
+                banner.centerXAnchor.constraint(equalTo: page.centerXAnchor),
+                banner.topAnchor.constraint(equalTo: page.topAnchor, constant: 12),
+                banner.widthAnchor.constraint(lessThanOrEqualTo: page.widthAnchor, constant: -24),
+            ])
+            BrowserMotion.fadeIn(banner)
+            troubleBanner = banner
+            return banner
+        }()
+        banner.show(trouble, host: tab.host)
     }
 
     func focus() {

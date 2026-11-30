@@ -125,6 +125,16 @@ final class Tab: NSObject {
     private(set) var isPlayingAudio = false
     private(set) var isMuted = false
 
+    /// Set when the page has crashed repeatedly or stopped responding: its pane shows a banner.
+    fileprivate(set) var trouble: Trouble?
+    /// When the pending "are you there" script was sent; nil when none is outstanding.
+    fileprivate var pingSent: Date?
+    fileprivate var lastCheck: Date?
+    fileprivate var quietUntil = Date.distantPast
+    fileprivate var crashTimes: [Date] = []
+    /// Peek ended the page's process on purpose: the termination isn't a crash.
+    fileprivate var expectingTermination = false
+
     var url: URL? { webView.url ?? pendingURL }
     var host: String? { url?.host?.lowercased() }
     var isBlank: Bool { !isPeekPage && (url == nil || url?.absoluteString == "about:blank") }
@@ -301,6 +311,10 @@ final class Tab: NSObject {
 
     private func loadPage(_ url: URL) {
         leaveAnswer()
+        // Going somewhere new starts over: earlier crashes and a stuck page are behind it.
+        crashTimes.removeAll()
+        pingSent = nil
+        setTrouble(nil)
         ContentBlocker.shared.prepare(self, for: url)
         pendingURL = nil
         // Files opened from Finder (as the default browser): let the page read its folder too, for its
@@ -606,7 +620,86 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        pingSent = nil
+        if expectingTermination {
+            // Peek ended a frozen page's process itself: start it over without counting a crash.
+            expectingTermination = false
+            webView.reload()
+            return
+        }
+        // One crash reloads the page. Another soon after stops there: reloading a page that crashes as it
+        // loads would only crash it again, over and over.
+        let now = Date()
+        crashTimes = crashTimes.filter { now.timeIntervalSince($0) < Self.crashWindow } + [now]
+        if crashTimes.count >= 2 {
+            setTrouble(.crashed)
+        } else {
+            webView.reload()
+        }
+    }
+}
+
+// MARK: - Crashes and frozen pages
+
+extension Tab {
+    enum Trouble { case crashed, unresponsive }
+
+    /// Crashes this close together count as a crash loop.
+    fileprivate static let crashWindow: TimeInterval = 60
+    /// A page that hasn't answered for this long has stopped responding.
+    private static let unresponsiveAfter: TimeInterval = 6
+
+    /// Checks that the page still answers, by asking it to run a trivial script: a page stuck in a loop
+    /// can't. Called every couple of seconds for the tabs on screen.
+    func checkResponsiveness() {
+        let now = Date()
+        // The checks paused (the Mac slept, or a modal dialog held the run loop): an old question
+        // proves nothing.
+        if let last = lastCheck, now.timeIntervalSince(last) > 5 { pingSent = nil }
+        lastCheck = now
+        guard !isAsleep, webView.url != nil, !isPeekPage else { pingSent = nil; return }
+        if let sent = pingSent {
+            if trouble == nil, now.timeIntervalSince(sent) > Self.unresponsiveAfter, now >= quietUntil {
+                setTrouble(.unresponsive)
+            }
+            return
+        }
+        guard trouble == nil else { return }
+        pingSent = now
+        let view = webView
+        view.evaluateJavaScript("0", in: nil, in: .defaultClient) { [weak self] _ in
+            guard let self, self.webView === view else { return }
+            self.pingSent = nil
+            // It came back on its own.
+            if self.trouble == .unresponsive { self.setTrouble(nil) }
+        }
+    }
+
+    /// Reload from the banner. A frozen page's process is ended first: it would never get to the reload.
+    func recoverPage() {
+        let wasFrozen = trouble == .unresponsive
+        setTrouble(nil)
+        pingSent = nil
+        crashTimes.removeAll()
+        let kill = NSSelectorFromString("_killWebContentProcess")
+        if wasFrozen, webView.responds(to: kill) {
+            expectingTermination = true
+            webView.perform(kill)
+        } else {
+            webView.reload()
+        }
+    }
+
+    /// Hides the "isn't responding" banner for a while, leaving the page to finish what it's doing.
+    func waitForPage() {
+        quietUntil = Date().addingTimeInterval(20)
+        setTrouble(nil)
+    }
+
+    fileprivate func setTrouble(_ new: Trouble?) {
+        guard trouble != new else { return }
+        trouble = new
+        window?.tabDidChange(self)
     }
 }
 

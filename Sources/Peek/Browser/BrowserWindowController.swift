@@ -714,6 +714,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         askPanel.ask(question, about: tab)
     }
 
+    /// Asks each page on screen whether it still responds (see `Tab.checkResponsiveness`).
+    func checkResponsiveness() {
+        guard let window, window.isVisible, window.occlusionState.contains(.visible) else { return }
+        for tab in panes.keys { tab.checkResponsiveness() }
+    }
+
     func tabDidChange(_ tab: Tab) {
         panes[tab]?.updateOverlay()
         strip.refresh(tab)
@@ -748,7 +754,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let content = window?.contentView else { return }
         // One page: the page's own color (white included). Chat open or side by side: the neutral gray, like Dia.
         content.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let page = activeTab?.isBlank == true ? Chrome.newTabEdge : Chrome.page
+            let page = activeTab?.isBlank == true ? newTabEdge : Chrome.page
             let color: NSColor? = usesIslands ? nil : (activeTab?.themeColor?.opaque(over: page) ?? page)
             let fill = color ?? Chrome.card
             strip.containerColor = fill
@@ -757,7 +763,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if isSplitVisible {
                 // Each pane's toolbar takes its own page's color.
                 for (tab, bar) in visibleBars {
-                    let page = tab.isBlank ? Chrome.newTabEdge : Chrome.page
+                    let page = tab.isBlank ? newTabEdge : Chrome.page
                     let color = tab.themeColor?.opaque(over: page) ?? page
                     BrowserMotion.setBackground(color.cgColor, of: bar, duration: 0)
                     bar.apply(color: color)
@@ -768,6 +774,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         strip.needsDisplay = true
     }
+
+    /// The new tab page's edge, which the active tab and toolbar take on: black in a private window.
+    private var newTabEdge: NSColor { isPrivateWindow ? .black : Chrome.newTabEdge }
 
     @objc func refreshShield() {
         for (tab, bar) in visibleBars { updateShield(bar, for: tab) }
@@ -839,6 +848,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @objc func goBack() { activeTab?.webView.goBack() }
     @objc func goForward() { activeTab?.webView.goForward() }
     @objc func reloadPage() {
+        // ⌘R on a crashed or frozen page does what the banner's Reload does.
+        if let tab = activeTab, tab.trouble != nil { tab.recoverPage(); return }
         guard let wv = activeTab?.webView else { return }
         if wv.isLoading { wv.stopLoading() } else if wv.url == nil { activeTab?.wake() } else { wv.reload() }
     }

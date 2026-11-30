@@ -19,6 +19,7 @@ final class SettingsView: NSView {
     private let quickPeekPopup = NSPopUpButton()
     private let quickPeekStatus = NSTextField(wrappingLabelWithString: "")
     private let summarizeSwitch = NSSwitch()
+    private let newTabButtonPopup = NSPopUpButton()
     private let searchPopup = NSPopUpButton()
     private let themeControl = NSSegmentedControl(labels: ["System", "Light", "Dark"], trackingMode: .selectOne,
                                                   target: nil, action: nil)
@@ -180,6 +181,11 @@ final class SettingsView: NSView {
         quickPeekText.orientation = .vertical
         quickPeekText.alignment = .leading
         quickPeekText.spacing = 2
+        newTabButtonPopup.addItems(withTitles: ["At the right edge", "After the tabs"])
+        newTabButtonPopup.selectItem(at: Prefs.newTabButtonAfterTabs ? 1 : 0)
+        newTabButtonPopup.target = self
+        newTabButtonPopup.action = #selector(newTabButtonChanged)
+        newTabButtonPopup.setAccessibilityLabel("New tab button")
         themeControl.selectedSegment = themeValues.firstIndex(of: Prefs.theme) ?? 0
         themeControl.target = self
         themeControl.action = #selector(themeChanged)
@@ -196,6 +202,7 @@ final class SettingsView: NSView {
         defaultText.alignment = .leading
         defaultText.spacing = 2
         let appearance = Self.group([Self.row("Appearance", themeControl),
+                                     Self.row("New tab button", newTabButtonPopup),
                                      Self.row(leading: defaultText, trailing: defaultButton),
                                      Self.row("Open external links in Little Peek", littlePeekSwitch),
                                      Self.row(leading: quickPeekText, trailing: quickPeekPopup)])
@@ -294,6 +301,10 @@ final class SettingsView: NSView {
     }
 
     @objc private func littlePeekChanged() { Prefs.littlePeek = littlePeekSwitch.state == .on }
+    @objc private func newTabButtonChanged() {
+        Prefs.newTabButtonAfterTabs = newTabButtonPopup.indexOfSelectedItem == 1
+        for window in AppDelegate.shared.windows { window.strip.needsLayout = true }
+    }
     @objc private func summarizeChanged() { Prefs.summarizeOnOpen = summarizeSwitch.state == .on }
 
     @objc private func quickPeekChanged() {

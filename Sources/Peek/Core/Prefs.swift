@@ -46,6 +46,12 @@ enum Prefs {
         set { d.set(newValue, forKey: "hideAddressBar") }
     }
 
+    /// The new tab button follows the last tab instead of sitting at the tab strip's right edge.
+    static var newTabButtonAfterTabs: Bool {
+        get { flag("newTabButtonAfterTabs", default: false) }
+        set { d.set(newValue, forKey: "newTabButtonAfterTabs") }
+    }
+
     /// Chat floats over the page instead of docking beside it.
     static var floatingChat: Bool {
         get { flag("floatingChat", default: false) }

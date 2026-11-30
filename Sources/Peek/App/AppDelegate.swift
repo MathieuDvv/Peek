@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Tabs closed this session, newest last (History ▸ Recently Closed, ⇧⌘T).
     private(set) var recentlyClosed: [(url: URL, title: String)] = []
     private var sleepTimer: Timer?
+    private var responsivenessTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var cleanTimer: Timer?
     private var appearanceObserver: NSKeyValueObservation?
@@ -61,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.sleepIdleTabs() }
         }
         sleepTimer?.tolerance = 20
+        // Pages on screen are checked for having stopped responding.
+        responsivenessTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windows.forEach { $0.checkResponsiveness() } }
+        }
+        responsivenessTimer?.tolerance = 0.5
         watchMemoryPressure()
         QuickPeek.shared.registerHotKey()
         NSApp.activate()
