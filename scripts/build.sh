@@ -47,6 +47,9 @@ du -sh "$APP"
 
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x Peek 2>/dev/null || true
+  # Wait for the old copy to finish quitting (up to 10s): reopening while it's still shutting down makes
+  # LaunchServices fail with -600 or -609.
+  for _ in {1..50}; do pgrep -x Peek >/dev/null || break; sleep 0.2; done
   rm -rf /Applications/Peek.app
   cp -R "$APP" /Applications/
   open /Applications/Peek.app

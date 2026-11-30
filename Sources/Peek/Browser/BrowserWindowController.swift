@@ -229,8 +229,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             askPanel.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             askPanel.trailingAnchor.constraint(equalTo: card.trailingAnchor),
         ]
-        // Floating: over the page, clear of the toolbar, on an even margin.
-        let margin: CGFloat = 10
+        // Floating: over the page, clear of the toolbar, inset by the same border the card keeps from the
+        // window, so its corners sit concentric with the card's instead of crowding them.
+        let margin = Chrome.inset
         askFloating = [
             askPanel.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: margin),
             askPanel.bottomAnchor.constraint(equalTo: webContainer.bottomAnchor, constant: -margin),

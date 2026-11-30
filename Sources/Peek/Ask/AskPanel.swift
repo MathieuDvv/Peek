@@ -11,6 +11,8 @@ final class AskPanel: NSView {
     private let pageCard = PageContextCard()
     private let addPage = HoverButton()
     private let close = HoverButton()
+    /// Floats the panel over the page or docks it beside it; lit while floating.
+    private let floatToggle = HoverButton()
     private let empty = NSStackView()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptySub = NSTextField(labelWithString: "")
@@ -37,7 +39,7 @@ final class AskPanel: NSView {
     private func build() {
 
         for (button, icon, tip) in [(newChat, HugeIcon.newChat, "New chat"), (close, .close, "Close (⌘E)"),
-                                    (addPage, .add, "Add this page")] {
+                                    (addPage, .add, "Add this page"), (floatToggle, .floatPanel, "Float over the page (⌥⌘E)")] {
             button.image = icon.image(size: 17, label: tip)
             button.contentTintColor = .secondaryLabelColor
             button.toolTip = tip
@@ -50,9 +52,14 @@ final class AskPanel: NSView {
         newChat.action = #selector(resetChat)
         close.action = #selector(closePanel)
         addPage.action = #selector(showAddMenu)
+        floatToggle.action = #selector(toggleFloating)
+        updateFloatToggle()
 
-        let header = NSStackView(views: [newChat, NSView(), close])
-        header.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        let header = NSStackView(views: [newChat, NSView(), floatToggle, close])
+        header.spacing = 4 // the toolbar's spacing, so these line up with the tab strip's buttons above
+        // The buttons are centered in the row, (row − button) / 2 from its top: the same gap on the sides
+        // keeps the corner buttons evenly spaced from both edges.
+        header.edgeInsets = NSEdgeInsets(top: 0, left: NavBarView.edge, bottom: 0, right: NavBarView.edge)
 
         session.openLink = { [weak self] url in self?.controller?.openTab(url: url) }
         session.onChange = { [weak self] in
@@ -108,6 +115,19 @@ final class AskPanel: NSView {
     }
 
     @objc private func closePanel() { controller?.closeAsk() }
+    @objc private func toggleFloating() { controller?.toggleChatFloating() }
+
+    /// Lit (a soft fill and full-strength icon) while floating; a plain icon while docked.
+    private func updateFloatToggle() {
+        let tip = isFloating ? "Dock beside the page (⌥⌘E)" : "Float over the page (⌥⌘E)"
+        floatToggle.toolTip = tip
+        floatToggle.setAccessibilityLabel(isFloating ? "Dock Chat" : "Float Chat")
+        floatToggle.setAccessibilityValue(isFloating ? "On" : "Off")
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            floatToggle.baseColor = isFloating ? NSColor.labelColor.withAlphaComponent(0.12) : .clear
+        }
+        floatToggle.contentTintColor = isFloating ? .labelColor : .secondaryLabelColor
+    }
     @objc private func addThisPage() { usePage = true; composer.focus() }
 
     /// The "+" menu: this page, and any other open tab to ask about at the same time.
@@ -167,6 +187,7 @@ final class AskPanel: NSView {
 
     private func updateColors() {
         // Docked: no background, the panel shows the container's color. Floating: its own frosted card.
+        updateFloatToggle()
         guard let backdrop else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             backdrop.layer?.borderColor = NSColor.separatorColor.cgColor
@@ -180,7 +201,8 @@ final class AskPanel: NSView {
 
     /// The frosted card behind the panel while it floats over the page. Made on first use.
     private var backdrop: NSVisualEffectView?
-    static let floatingRadius: CGFloat = Chrome.containerRadius - 2
+    /// Concentric with the card it floats in (it's inset by `Chrome.inset`), like the page islands.
+    static let floatingRadius: CGFloat = Chrome.containerRadius - Chrome.inset
 
     /// Floating, the panel hovers over the page on its own rounded, shadowed card instead of taking a
     /// column of the window: the page keeps its full width underneath.
@@ -209,6 +231,7 @@ final class AskPanel: NSView {
                 backdrop = view
             }
             backdrop?.isHidden = !isFloating
+            updateFloatToggle()
             layer?.masksToBounds = false
             layer?.shadowOpacity = isFloating ? 0.22 : 0
             layer?.shadowRadius = 18

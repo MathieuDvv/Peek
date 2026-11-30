@@ -320,9 +320,9 @@ final class TabStripView: NSView {
 
         // The new tab button always sits at the right edge.
         let plus: CGFloat = 28
-        // Same right margin as the toolbar's and the Chat panel's last button (card inset + 8), and the
-        // toolbar's 4pt spacing, so the strip's buttons line up with the icons below them.
-        newTabButton.frame = NSRect(x: bounds.width - Chrome.inset - 8 - plus, y: top + TabItemView.contentMid(h) - 14,
+        // Same right margin as the toolbar's and the Chat panel's last button (card inset + the toolbar's
+        // edge), and the toolbar's 4pt spacing, so the strip's buttons line up with the icons below them.
+        newTabButton.frame = NSRect(x: bounds.width - Chrome.inset - NavBarView.edge - plus, y: top + TabItemView.contentMid(h) - 14,
                                     width: plus, height: 28)
         downloads.frame = newTabButton.frame.offsetBy(dx: -(plus + 4), dy: 0)
         if !spaceButton.isHidden {

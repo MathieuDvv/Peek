@@ -17,6 +17,11 @@ final class AddressField: NSTextField {
 /// The toolbar under the tabs. It shares the active tab's color, so tab, toolbar and page header read as one.
 final class NavBarView: NSView {
     static let height: CGFloat = 40
+    /// Every control in the row is this tall.
+    static let controlHeight: CGFloat = 28
+    /// The gap from the row's ends to the first and last controls: the same as above and below them, so
+    /// the corner controls sit evenly in the card's corners.
+    static let edge: CGFloat = (height - controlHeight) / 2
 
     let back = NavBarView.button(.back, "Back (⌘[)")
     let forward = NavBarView.button(.forward, "Forward (⌘])")
@@ -83,7 +88,7 @@ final class NavBarView: NSView {
         }
         locationLeading = location.leadingAnchor.constraint(equalTo: addressPill.leadingAnchor, constant: 10)
         NSLayoutConstraint.activate([
-            left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.edge),
             left.centerYAnchor.constraint(equalTo: centerYAnchor),
             addressPill.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: 6),
             addressPill.trailingAnchor.constraint(equalTo: right.leadingAnchor, constant: -6),
@@ -92,7 +97,7 @@ final class NavBarView: NSView {
             locationLeading,
             location.trailingAnchor.constraint(equalTo: addressPill.trailingAnchor, constant: -10),
             location.centerYAnchor.constraint(equalTo: addressPill.centerYAnchor),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.edge),
             right.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         address.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -120,7 +125,8 @@ final class NavBarView: NSView {
         chat.horizontalPadding = 12
         chat.toolTip = "Ask about this page (⌘E)"
         chat.translatesAutoresizingMaskIntoConstraints = false
-        chat.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        // As tall as the icon buttons, so whichever control ends the row sits `edge` from the side and top.
+        chat.heightAnchor.constraint(equalToConstant: Self.controlHeight).isActive = true
         apply(color: nil)
     }
 
