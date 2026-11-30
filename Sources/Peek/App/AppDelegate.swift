@@ -131,6 +131,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func focusLeftPane(_ sender: Any?) { current?.focusPane(left: true) }
     @objc func focusRightPane(_ sender: Any?) { current?.focusPane(left: false) }
     @objc func showCommandBar(_ sender: Any?) { current?.showCommandBar() }
+    @objc func toggleFocusMode(_ sender: Any?) { current?.toggleFocusMode() }
+    @objc func toggleTabStrip(_ sender: Any?) { current?.toggleTabStrip() }
+    @objc func toggleAddressBar(_ sender: Any?) { current?.toggleAddressBar() }
+    @objc func toggleChatFloating(_ sender: Any?) { current?.toggleChatFloating() }
+    @objc func linkHints(_ sender: Any?) { current?.showLinkHints(newTab: false) }
+    @objc func linkHintsInBackground(_ sender: Any?) { current?.showLinkHints(newTab: true) }
+    @objc func cycleFocus(_ sender: Any?) { current?.cycleFocus(backwards: false) }
+    @objc func cycleFocusBackwards(_ sender: Any?) { current?.cycleFocus(backwards: true) }
     @objc func showQuickPeek(_ sender: Any?) { QuickPeek.shared.toggle() }
 
     // MARK: Quick Peek in the menu bar
@@ -614,6 +622,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.addItem(item("Reload Without Cache", #selector(hardReload(_:)), "r", [.command, .shift]))
         view.addItem(item("Show Reader", #selector(toggleReader(_:)), "r", [.command, .option]))
         view.addItem(item("Command Bar", #selector(showCommandBar(_:)), "k"))
+        view.addItem(.separator())
+        view.addItem(item("Focus Mode", #selector(toggleFocusMode(_:)), "\\"))
+        view.addItem(item("Hide Tab Bar", #selector(toggleTabStrip(_:)), "t", [.command, .option]))
+        view.addItem(item("Hide Address Bar", #selector(toggleAddressBar(_:)), "l", [.command, .option]))
+        view.addItem(item("Follow Link…", #selector(linkHints(_:)), "j"))
+        view.addItem(item("Open Link in Background…", #selector(linkHintsInBackground(_:)), "j", [.command, .shift]))
+        let f6 = String(Character(UnicodeScalar(NSF6FunctionKey)!))
+        view.addItem(item("Move Focus Forward", #selector(cycleFocus(_:)), f6, []))
+        view.addItem(item("Move Focus Backward", #selector(cycleFocusBackwards(_:)), f6, [.shift]))
         view.addItem(item("Quick Peek", #selector(showQuickPeek(_:)), ""))
         view.addItem(.separator())
         view.addItem(item("Zoom In", #selector(zoomIn(_:)), "+"))
@@ -623,6 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.addItem(.separator())
         view.addItem(item("Ask", #selector(ask(_:)), "e"))
         view.addItem(item("Ask on This Page", #selector(askPage(_:)), "e", [.command, .shift]))
+        view.addItem(item("Float Chat", #selector(toggleChatFloating(_:)), "e", [.command, .option]))
         view.addItem(.separator())
         view.addItem(item("Toggle Blocker for This Site", #selector(toggleBlockerForSite(_:)), "b", [.command, .shift]))
         view.addItem(.separator())
@@ -640,7 +658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let tabs = NSMenu(title: "Tabs")
         tabs.addItem(item("Pin Tab", #selector(togglePin(_:)), "d"))
         tabs.addItem(item("Split with New Tab", #selector(splitTab(_:)), "s", [.command, .option]))
-        tabs.addItem(item("Exit Split View", #selector(unsplitTab(_:)), ""))
+        tabs.addItem(item("Exit Split View", #selector(unsplitTab(_:)), "s", [.command, .option, .shift]))
         tabs.addItem(item("Clean Up Unpinned Tabs", #selector(cleanUpTabs(_:)), "k", [.command, .shift]))
         tabs.addItem(item("Close Tabs to the Right", #selector(closeTabsToRight(_:)), ""))
         tabs.addItem(item("Mute Tab", #selector(toggleMute(_:)), "m", [.command, .shift]))
@@ -688,5 +706,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             main.addItem(top)
         }
         NSApp.mainMenu = main
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// Keeps the View menu's toggles named for what they'll do in the current window.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let controller = current else { return true }
+        switch item.action {
+        case #selector(toggleFocusMode(_:)):
+            item.title = controller.isFocusMode ? "Exit Focus Mode" : "Focus Mode"
+        case #selector(toggleTabStrip(_:)):
+            item.title = controller.isTabStripHidden ? "Show Tab Bar" : "Hide Tab Bar"
+        case #selector(toggleAddressBar(_:)):
+            item.title = controller.isAddressBarHidden ? "Show Address Bar" : "Hide Address Bar"
+        case #selector(toggleChatFloating(_:)):
+            item.title = controller.isChatFloating ? "Dock Chat" : "Float Chat"
+        default:
+            break
+        }
+        return true
     }
 }

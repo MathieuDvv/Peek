@@ -34,6 +34,24 @@ enum Prefs {
         set { d.set(newValue, forKey: "sleepMinutes") }
     }
 
+    /// New windows start with the tab strip hidden (the last choice made in any window).
+    static var hideTabStrip: Bool {
+        get { flag("hideTabStrip", default: false) }
+        set { d.set(newValue, forKey: "hideTabStrip") }
+    }
+
+    /// New windows start with the address bar hidden (the last choice made in any window).
+    static var hideAddressBar: Bool {
+        get { flag("hideAddressBar", default: false) }
+        set { d.set(newValue, forKey: "hideAddressBar") }
+    }
+
+    /// Chat floats over the page instead of docking beside it.
+    static var floatingChat: Bool {
+        get { flag("floatingChat", default: false) }
+        set { d.set(newValue, forKey: "floatingChat") }
+    }
+
     /// Links from other apps open in a small Little Peek window instead of a tab.
     static var littlePeek: Bool {
         get { flag("littlePeek", default: true) }

@@ -11,6 +11,8 @@ struct SavedWindow: Codable {
     var frame: String?
     var askOpen: Bool?
     var splitPairs: [[Int]]?
+    var tabStripHidden: Bool?
+    var addressBarHidden: Bool?
 }
 
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
@@ -37,8 +39,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var splitConstraints: [NSLayoutConstraint] = []
     /// Two panes are showing.
     private var isSplitVisible: Bool { webContainer.arrangedSubviews.count == 2 }
-    /// Chat open or side by side: pages sit on their own rounded cards on the neutral container.
-    private var usesIslands: Bool { isAskOpen || isSplitVisible }
+    /// Chat docked open or side by side: pages sit on their own rounded cards on the neutral container.
+    /// A floating Chat hovers over the page instead and leaves its layout alone.
+    private var usesIslands: Bool { isChatDocked || isSplitVisible }
+    private var isChatDocked: Bool { isAskOpen && !isChatFloating }
+    /// The card's top: under the tab strip, or (tab strip hidden) inset from the window's top edge like
+    /// its other three sides.
+    private var cardBelowStrip: NSLayoutConstraint!
+    private var cardAtWindowTop: NSLayoutConstraint!
+    /// Side by side or with the address bar hidden: the page's top edge without the main toolbar above it,
+    /// flush with the card when the page fills it.
+    private var webContainerFlush: NSLayoutConstraint!
+    private var askDocked: [NSLayoutConstraint] = []
+    private var askFloating: [NSLayoutConstraint] = []
+
+    /// The tab strip is hidden: the window is just the card, with the traffic lights tucked away.
+    private(set) var isTabStripHidden = false
+    /// The address bar is hidden; ⌘L opens it in the command bar instead.
+    private(set) var isAddressBarHidden = false
+    /// Both hidden: only the page, floating on an even border.
+    var isFocusMode: Bool { isTabStripHidden && isAddressBarHidden }
+    /// Chat floats over the page instead of taking a column of the window.
+    private(set) var isChatFloating = Prefs.floatingChat
+    private let toast = ChromeToast()
     lazy var askPanel = AskPanel(controller: self)
     private var extensionButtons: [ObjectIdentifier: NSButton] = [:]
 
@@ -67,11 +90,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.tabStrip = strip
+        window.canDragWindow = { [weak self] point in
+            // With the tab strip hidden, the even border around the page is the window's handle.
+            guard let self, isTabStripHidden, let content = window.contentView else { return false }
+            return !card.frame.contains(content.convert(point, from: nil))
+        }
         window.onPaneInteraction = { [weak self] tab in
             guard let self, let activeTab, splitPartner(of: activeTab) === tab else { return }
             select(tab, focus: false)
         }
         buildLayout()
+        let hideStrip = saved.map { $0.tabStripHidden ?? false } ?? Prefs.hideTabStrip
+        let hideAddress = saved.map { $0.addressBarHidden ?? false } ?? Prefs.hideAddressBar
+        if hideStrip || hideAddress { setChrome(tabStrip: !hideStrip, addressBar: !hideAddress, animated: false, announce: false) }
 
         if let f = saved?.frame { window.setFrame(NSRectFromString(f), display: false) } else { window.center() }
         let pins = Set(PinnedTabs.entries.map(\.id))
@@ -138,7 +169,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         strip.controller = self
         askPanel.isHidden = true
 
-        for v in [frameMaterial, card, strip] as [NSView] {
+        for v in [frameMaterial, card, strip, toast] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -156,16 +187,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             strip.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             strip.heightAnchor.constraint(equalToConstant: TabStripView.height),
-            card.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: -1),
             card.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: i),
             card.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -i),
             card.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -i),
             mainBar.topAnchor.constraint(equalTo: card.topAnchor),
             mainBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             mainBar.heightAnchor.constraint(equalToConstant: NavBarView.height),
-            askPanel.topAnchor.constraint(equalTo: card.topAnchor),
-            askPanel.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            askPanel.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            toast.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+            toast.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             askPanel.widthAnchor.constraint(equalToConstant: 380).withPriority(.preferred),
             askPanel.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, multiplier: 0.42),
             askPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).withPriority(.defaultHigh),
@@ -191,9 +220,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webContainer.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -i),
         ]
         NSLayoutConstraint.activate(askClosedConstraints)
+        cardBelowStrip = card.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: -1)
+        cardAtWindowTop = card.topAnchor.constraint(equalTo: content.topAnchor, constant: i)
+        cardBelowStrip.isActive = true
+
+        askDocked = [
+            askPanel.topAnchor.constraint(equalTo: card.topAnchor),
+            askPanel.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            askPanel.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ]
+        // Floating: over the page, clear of the toolbar, on an even margin.
+        let margin: CGFloat = 10
+        askFloating = [
+            askPanel.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: margin),
+            askPanel.bottomAnchor.constraint(equalTo: webContainer.bottomAnchor, constant: -margin),
+            askPanel.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -margin),
+        ]
+        NSLayoutConstraint.activate(isChatFloating ? askFloating : askDocked)
+        askPanel.isFloating = isChatFloating
 
         webContainerBelowBar = webContainer.topAnchor.constraint(equalTo: mainBar.bottomAnchor)
         webContainerAtTop = webContainer.topAnchor.constraint(equalTo: card.topAnchor, constant: i)
+        webContainerFlush = webContainer.topAnchor.constraint(equalTo: card.topAnchor)
         webContainerBelowBar.isActive = true
         wire(mainBar)
         positionTrafficLights()
@@ -353,6 +401,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshExtensionButtons()
         if !isPrivateWindow { ExtensionManager.shared.controller.didActivateTab(tab, previousActiveTab: previous) }
         tab.scheduleColorUpdate(after: 0.08)
+        // Without the tab strip there's nothing else saying which tab this is.
+        if isTabStripHidden, previous != nil {
+            toast.show(tab.isBlank ? "New Tab" : tab.title, image: tab.favicon)
+        }
     }
 
     func closeTab(_ tab: Tab, fromPinSync: Bool = false) {
@@ -730,7 +782,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let activeTab { panes[activeTab]?.focus() }
     }
 
+    /// ⌘L. With the address bar hidden, the command bar stands in for it, holding the page's address.
     func focusAddress() {
+        if isAddressBarHidden {
+            commandBar.show(editing: activeTab?.isWebPage == true ? activeTab?.url : nil)
+            return
+        }
         window?.makeFirstResponder(navBar.address)
     }
 
@@ -849,6 +906,124 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateNavBar()
     }
 
+    // MARK: Hiding the chrome
+
+    /// Shows or hides the tab strip and the address bar. Hiding both leaves only the page, floating on an
+    /// even border, and the whole browser stays reachable from the keyboard: ⌘K for tabs and commands,
+    /// ⌘L for the address, ⌘J for links.
+    func setChrome(tabStrip showStrip: Bool, addressBar showAddress: Bool, animated: Bool = true, announce: Bool = true) {
+        guard let window, let content = window.contentView else { return }
+        let stripChanged = isTabStripHidden == showStrip
+        let addressChanged = isAddressBarHidden == showAddress
+        guard stripChanged || addressChanged else { return }
+        if addressChanged, !showAddress, let editor = window.firstResponder as? NSView,
+           visibleBars.contains(where: { editor.isDescendant(of: $0.bar) }) {
+            focusActivePane()
+        }
+        content.layoutSubtreeIfNeeded()
+        isTabStripHidden = !showStrip
+        isAddressBarHidden = !showAddress
+        Prefs.hideTabStrip = isTabStripHidden
+        Prefs.hideAddressBar = isAddressBarHidden
+        strip.isHidden = isTabStripHidden
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = isTabStripHidden
+        }
+        // The empty toolbar only makes the title bar tall enough for the tabs.
+        window.toolbar?.isVisible = !isTabStripHidden
+        card.layer?.borderWidth = isTabStripHidden ? 0.5 : 0
+        card.layer?.borderColor = NSColor.separatorColor.cgColor
+        activateLayoutConstraints()
+        updateIslands()
+        if animated, BrowserMotion.enabled(for: content) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = BrowserMotion.timing
+                context.allowsImplicitAnimation = true
+                content.layoutSubtreeIfNeeded()
+            }
+        }
+        strip.needsLayout = true
+        updateNavBar()
+        refreshExtensionButtons()
+        guard announce else { return }
+        if isFocusMode {
+            toast.show("Focus mode · ⌘\\ to bring the bars back", image: nil)
+        } else if stripChanged {
+            toast.show(isTabStripHidden ? "Tab bar hidden · ⌥⌘T to show" : "Tab bar shown", image: nil)
+        } else {
+            toast.show(isAddressBarHidden ? "Address bar hidden · ⌘L still opens it" : "Address bar shown", image: nil)
+        }
+    }
+
+    /// ⌘\: hides both bars, or brings back whichever are hidden.
+    func toggleFocusMode() {
+        let anyShown = !isTabStripHidden || !isAddressBarHidden
+        setChrome(tabStrip: !anyShown, addressBar: !anyShown)
+    }
+
+    func toggleTabStrip() { setChrome(tabStrip: isTabStripHidden, addressBar: !isAddressBarHidden) }
+    func toggleAddressBar() { setChrome(tabStrip: !isTabStripHidden, addressBar: isAddressBarHidden) }
+
+    /// ⌥⌘E: Chat floats over the page, or docks as a column beside it.
+    func toggleChatFloating() {
+        guard let content = window?.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        isChatFloating.toggle()
+        Prefs.floatingChat = isChatFloating
+        askPanel.isFloating = isChatFloating
+        activateLayoutConstraints()
+        updateIslands()
+        if isAskOpen, BrowserMotion.enabled(for: content) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = BrowserMotion.timing
+                context.allowsImplicitAnimation = true
+                content.layoutSubtreeIfNeeded()
+            }
+        }
+        applyChromeColors()
+        updateNavBar()
+        if !isAskOpen { toggleAsk(pageContext: true) }
+        toast.show(isChatFloating ? "Chat floats over the page" : "Chat docked beside the page", image: nil)
+    }
+
+    /// F6 / ⇧F6: moves the keyboard between the address bar, the page and Chat, like other browsers.
+    func cycleFocus(backwards: Bool) {
+        guard let window else { return }
+        enum Stop { case address, page, chat }
+        var stops: [Stop] = []
+        if !isAddressBarHidden { stops.append(.address) }
+        stops.append(.page)
+        if isAskOpen { stops.append(.chat) }
+        let current: Stop? = {
+            guard let responder = window.firstResponder as? NSView else { return nil }
+            if askPanel.hasFocus { return .chat }
+            if visibleBars.contains(where: { responder.isDescendant(of: $0.bar) }) { return .address }
+            return .page
+        }()
+        let index = current.flatMap { stops.firstIndex(of: $0) } ?? (backwards ? 0 : stops.count - 1)
+        switch stops[(index + (backwards ? -1 : 1) + stops.count) % stops.count] {
+        case .address: focusAddress()
+        case .page: focusActivePane()
+        case .chat: askPanel.focusInput()
+        }
+    }
+
+    /// ⌘J: labels every link and control on screen; typing a label follows it. ⇧ on the last letter (or
+    /// ⇧⌘J) opens a link in a background tab instead.
+    func showLinkHints(newTab: Bool) {
+        guard let tab = activeTab, tab.isWebPage, let window else { return }
+        window.makeFirstResponder(tab.webView)
+        tab.webView.callAsyncJavaScript(PageScripts.linkHints, arguments: ["newTab": newTab], in: nil,
+                                        in: PageScripts.hintsWorld) { [weak self, weak tab] result in
+            guard let self, let tab, case .success(let value) = result,
+                  let href = value as? String, let url = URL(string: href) else { return }
+            self.openTab(url: url, activate: false, after: tab)
+            self.toast.show("Opened in background", image: nil)
+        }
+    }
+
     // MARK: Page commands
 
     private lazy var commandBar = CommandBar(controller: self)
@@ -938,29 +1113,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// One of three layouts: Chat open, side by side, or the page filling the container.
     private func activateLayoutConstraints() {
-        let wanted = isAskOpen ? askOpenConstraints : (isSplitVisible ? splitConstraints : askClosedConstraints)
+        let wanted = isChatDocked ? askOpenConstraints : (isSplitVisible ? splitConstraints : askClosedConstraints)
         let all = askOpenConstraints + splitConstraints + askClosedConstraints
         NSLayoutConstraint.deactivate(all.filter { c in c.isActive && !wanted.contains { $0 === c } })
-        // Side by side, the panes reach up to the tabs: each has its own toolbar.
-        webContainerBelowBar.isActive = !isSplitVisible
-        webContainerAtTop.isActive = isSplitVisible
-        mainBar.isHidden = isSplitVisible
+        // Side by side, the panes reach up to the tabs: each has its own toolbar. With the address bar
+        // hidden, no toolbar at all: the page starts at the card's top.
+        let showsMainBar = !isSplitVisible && !isAddressBarHidden
+        let top: NSLayoutConstraint = showsMainBar ? webContainerBelowBar : (usesIslands ? webContainerAtTop : webContainerFlush)
+        for c in [webContainerBelowBar, webContainerAtTop, webContainerFlush] as [NSLayoutConstraint] where c !== top {
+            c.isActive = false
+        }
+        top.isActive = true
+        mainBar.isHidden = !showsMainBar
+        if !showsMainBar { mainBar.address.abortEditing() }
+        cardBelowStrip.isActive = false
+        cardAtWindowTop.isActive = false
+        (isTabStripHidden ? cardAtWindowTop : cardBelowStrip).isActive = true
+        NSLayoutConstraint.deactivate(isChatFloating ? askDocked : askFloating)
+        NSLayoutConstraint.activate(isChatFloating ? askFloating : askDocked)
         NSLayoutConstraint.activate(wanted)
+        appliedSplit = isSplitVisible
     }
+    /// Whether the constraints last applied were the side-by-side ones.
+    private var appliedSplit = false
 
     /// Rounds the panes, opens the gap between them and outlines them when side by side.
     private func updateIslands() {
         let split = isSplitVisible
         webContainer.gap = split ? Chrome.inset + 2 : 0
         for (tab, pane) in panes {
-            pane.setIsland(usesIslands, split: split, active: tab === activeTab)
+            pane.setIsland(usesIslands, split: split, active: tab === activeTab, showsBar: split && !isAddressBarHidden)
         }
     }
 
     /// Moves between the full-page and the side-by-side layouts, animated like opening Chat.
     private func layoutChanged() {
         guard let content = window?.contentView else { return }
-        guard webContainerAtTop.isActive != isSplitVisible else { updateIslands(); updateNavBar(); return }
+        guard appliedSplit != isSplitVisible else { updateIslands(); updateNavBar(); return }
         content.layoutSubtreeIfNeeded()
         activateLayoutConstraints()
         updateIslands()
@@ -1072,7 +1261,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             return [left, right]
         }
         return SavedWindow(tabs: list, space: space, active: active, frame: window.map { NSStringFromRect($0.frame) },
-                           askOpen: isAskOpen, splitPairs: pairs.isEmpty ? nil : pairs)
+                           askOpen: isAskOpen, splitPairs: pairs.isEmpty ? nil : pairs,
+                           tabStripHidden: isTabStripHidden ? true : nil, addressBarHidden: isAddressBarHidden ? true : nil)
     }
 }
 

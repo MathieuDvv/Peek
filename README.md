@@ -119,6 +119,25 @@ The script builds and signs a local app bundle, including the layered Liquid Gla
 </details>
 
 <details open>
+<summary><b>Focus mode and the keyboard</b></summary>
+
+| Action | Shortcut |
+| --- | --- |
+| Focus mode: hide the tab and address bars | <kbd>⌘</kbd><kbd>\</kbd> |
+| Hide or show the tab bar | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>T</kbd> |
+| Hide or show the address bar | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> |
+| Edit the address (in the command bar when the address bar is hidden) | <kbd>⌘</kbd><kbd>L</kbd> |
+| Follow a link or control by its label | <kbd>⌘</kbd><kbd>J</kbd> |
+| Open a link in a background tab by its label | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd>, or <kbd>⇧</kbd> on the last letter |
+| Move focus between address bar, page, and Chat | <kbd>F6</kbd> / <kbd>⇧</kbd><kbd>F6</kbd> |
+| Float Chat over the page, or dock it | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> |
+| Exit split view | <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> |
+
+With the tab bar hidden, the window border is the drag handle and a short label names each tab you switch to.
+
+</details>
+
+<details open>
 <summary><b>Pages</b></summary>
 
 | Action | Shortcut |

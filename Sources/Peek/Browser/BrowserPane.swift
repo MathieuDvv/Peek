@@ -74,7 +74,7 @@ final class BrowserPane: NSView {
 
     /// Islands: the pane is its own rounded card (Chat open, or side by side). Side by side, it also
     /// carries its own toolbar, and the pane being worked in is outlined in metal.
-    func setIsland(_ island: Bool, split: Bool, active: Bool) {
+    func setIsland(_ island: Bool, split: Bool, active: Bool, showsBar wantsBar: Bool) {
         let radius = island ? Chrome.containerRadius - Chrome.inset : 0
         let outlined = split && active
         // Side by side, both panes keep the rim's band whether or not they are focused, so switching
@@ -87,8 +87,8 @@ final class BrowserPane: NSView {
             rim.isHidden = !outlined
             if outlined { BrowserMotion.fadeIn(rim) }
         }
-        if split != showsBar {
-            if split {
+        if wantsBar != showsBar {
+            if wantsBar {
                 bar.isHidden = false
                 pageTopToContent.isActive = false
                 pageTopToBar?.isActive = true
@@ -217,20 +217,24 @@ final class BrowserPane: NSView {
 /// Updates the shared toolbar when the user moves focus between split panes.
 final class BrowserWindow: NSWindow {
     var onPaneInteraction: ((Tab) -> Void)?
+    /// Whether a press at this point (window coordinates) moves the window, beyond the tab strip's own
+    /// empty space: the border around the page when the strip is hidden.
+    var canDragWindow: ((NSPoint) -> Bool)?
     weak var tabStrip: TabStripView?
     private weak var pressedTab: TabItemView?
     private var windowDrag: (mouse: NSPoint, origin: NSPoint)?
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
-            if let tab = tabStrip?.tabItem(at: event.locationInWindow) {
+            if tabStrip?.isHidden == false, let tab = tabStrip?.tabItem(at: event.locationInWindow) {
                 if !isKeyWindow { makeKeyAndOrderFront(nil) }
                 pressedTab = tab
                 tab.mouseDown(with: event)
                 return
             }
             if event.clickCount == 1, !styleMask.contains(.fullScreen),
-               tabStrip?.canMoveWindow(at: event.locationInWindow) == true {
+               tabStrip?.isHidden == false && tabStrip?.canMoveWindow(at: event.locationInWindow) == true
+                || canDragWindow?(event.locationInWindow) == true {
                 if !isKeyWindow { makeKeyAndOrderFront(nil) }
                 windowDrag = (NSEvent.mouseLocation, frame.origin)
                 return

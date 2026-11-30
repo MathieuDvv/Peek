@@ -166,10 +166,71 @@ final class AskPanel: NSView {
     }
 
     private func updateColors() {
-        // No background: the panel shows the container's color.
+        // Docked: no background, the panel shows the container's color. Floating: its own frosted card.
+        guard let backdrop else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            backdrop.layer?.borderColor = NSColor.separatorColor.cgColor
+            layer?.shadowColor = NSColor.black.cgColor
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() { updateColors() }
+
+    // MARK: Floating
+
+    /// The frosted card behind the panel while it floats over the page. Made on first use.
+    private var backdrop: NSVisualEffectView?
+    static let floatingRadius: CGFloat = Chrome.containerRadius - 2
+
+    /// Floating, the panel hovers over the page on its own rounded, shadowed card instead of taking a
+    /// column of the window: the page keeps its full width underneath.
+    var isFloating = false {
+        didSet {
+            guard isFloating != oldValue else { return }
+            wantsLayer = true
+            if isFloating, backdrop == nil {
+                let view = NSVisualEffectView()
+                view.material = .popover
+                view.blendingMode = .withinWindow
+                view.state = .active
+                view.wantsLayer = true
+                view.layer?.cornerRadius = Self.floatingRadius
+                view.layer?.cornerCurve = .continuous
+                view.layer?.masksToBounds = true
+                view.layer?.borderWidth = 0.5
+                view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(view, positioned: .below, relativeTo: nil)
+                NSLayoutConstraint.activate([
+                    view.topAnchor.constraint(equalTo: topAnchor),
+                    view.bottomAnchor.constraint(equalTo: bottomAnchor),
+                    view.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    view.trailingAnchor.constraint(equalTo: trailingAnchor),
+                ])
+                backdrop = view
+            }
+            backdrop?.isHidden = !isFloating
+            layer?.masksToBounds = false
+            layer?.shadowOpacity = isFloating ? 0.22 : 0
+            layer?.shadowRadius = 18
+            layer?.shadowOffset = CGSize(width: 0, height: -6)
+            updateColors()
+            needsLayout = true
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        if isFloating {
+            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.floatingRadius,
+                                       cornerHeight: Self.floatingRadius, transform: nil)
+        }
+    }
+
+    /// Whether keyboard focus is somewhere in the panel (its composer or the conversation).
+    var hasFocus: Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: self)
+    }
 
     func focusInput() {
         composer.focus()

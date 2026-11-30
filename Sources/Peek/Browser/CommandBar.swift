@@ -60,7 +60,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.placeholderString = "Search tabs, history, commands, or ask…"
+        field.placeholderString = Self.placeholder
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false
@@ -130,9 +130,27 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     var isVisible: Bool { panel.isVisible }
+    private static let placeholder = "Search tabs, history, commands, or ask…"
+
+    /// Set while the bar stands in for a hidden address bar: what's entered replaces the current page.
+    private var editsCurrentTab = false
+
+    /// ⌘L with the address bar hidden: the bar opens on the page's address, selected, and loads what's
+    /// entered in the current tab instead of a new one.
+    func show(editing url: URL?) {
+        show()
+        editsCurrentTab = true
+        field.placeholderString = "Search or enter address"
+        guard let url else { return }
+        field.stringValue = url.absoluteString
+        field.currentEditor()?.selectAll(nil)
+        rebuild(animated: false)
+    }
 
     func show() {
         guard let parent = controller?.window else { return }
+        editsCurrentTab = false
+        field.placeholderString = Self.placeholder
         panel.appearance = parent.effectiveAppearance
         card.effectiveAppearance.performAsCurrentDrawingAppearance {
             card.layer?.backgroundColor = Chrome.page.cgColor
@@ -290,9 +308,13 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func run(_ i: Int) {
         guard rows.indices.contains(i), let controller else { return }
         let action = rows[i].action
+        let replacesPage = editsCurrentTab
         hide()
-        // Pages open in the current tab when it's a new tab page, otherwise in a new tab.
-        func target() -> Tab { controller.activeTab.flatMap { $0.isBlank ? $0 : nil } ?? controller.openTab(url: nil) }
+        // Pages open in the current tab when it's a new tab page (or its address is being edited),
+        // otherwise in a new tab.
+        func target() -> Tab {
+            controller.activeTab.flatMap { $0.isBlank || replacesPage ? $0 : nil } ?? controller.openTab(url: nil)
+        }
         switch action {
         case .open(let url): controller.load(url, in: target())
         case .search(let q): if let url = WebSearch(q).url { controller.load(url, in: target()) }
@@ -319,8 +341,22 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             Command(title: "Show Reader", icon: .reader, shortcut: "⌥⌘R", run: send(#selector(AppDelegate.toggleReader(_:)))),
             Command(title: "Ask Chat About This Page", icon: .chat, shortcut: "⇧⌘E", run: send(#selector(AppDelegate.askPage(_:)))),
             Command(title: "Split with New Tab", icon: .split, shortcut: "⌥⌘S", run: send(#selector(AppDelegate.splitTab(_:)))),
-            Command(title: "Exit Split View", icon: .split, shortcut: nil, run: send(#selector(AppDelegate.unsplitTab(_:)))),
+            Command(title: "Exit Split View", icon: .split, shortcut: "⇧⌥⌘S", run: send(#selector(AppDelegate.unsplitTab(_:)))),
             Command(title: "Pin Tab", icon: .add, shortcut: "⌘D", run: send(#selector(AppDelegate.togglePin(_:)))),
+            Command(title: controller.isFocusMode ? "Exit Focus Mode" : "Focus Mode (Hide Tab and Address Bars)", icon: .square,
+                    shortcut: "⌘\\", run: send(#selector(AppDelegate.toggleFocusMode(_:)))),
+            Command(title: controller.isTabStripHidden ? "Show Tab Bar" : "Hide Tab Bar", icon: .tab, shortcut: "⌥⌘T",
+                    run: send(#selector(AppDelegate.toggleTabStrip(_:)))),
+            Command(title: controller.isAddressBarHidden ? "Show Address Bar" : "Hide Address Bar", icon: .link, shortcut: "⌥⌘L",
+                    run: send(#selector(AppDelegate.toggleAddressBar(_:)))),
+            Command(title: controller.isChatFloating ? "Dock Chat Beside the Page" : "Float Chat Over the Page", icon: .chat,
+                    shortcut: "⌥⌘E", run: send(#selector(AppDelegate.toggleChatFloating(_:)))),
+            Command(title: "Follow a Link with the Keyboard", icon: .link, shortcut: "⌘J",
+                    run: send(#selector(AppDelegate.linkHints(_:)))),
+            Command(title: "Open a Link in a Background Tab", icon: .link, shortcut: "⇧⌘J",
+                    run: send(#selector(AppDelegate.linkHintsInBackground(_:)))),
+            Command(title: "Move Focus (Address, Page, Chat)", icon: .arrowUpRight, shortcut: "F6",
+                    run: send(#selector(AppDelegate.cycleFocus(_:)))),
             Command(title: "Mute Tab", icon: .volumeOff, shortcut: "⇧⌘M", run: send(#selector(AppDelegate.toggleMute(_:)))),
             Command(title: "Close Tabs to the Right", icon: .close, shortcut: nil, run: send(#selector(AppDelegate.closeTabsToRight(_:)))),
             Command(title: "Clean Up Unpinned Tabs", icon: .close, shortcut: "⇧⌘K", run: send(#selector(AppDelegate.cleanUpTabs(_:)))),
