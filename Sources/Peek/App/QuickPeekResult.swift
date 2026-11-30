@@ -332,9 +332,9 @@ private final class QuickPeekResultChrome: NSView {
     private let subtitle = NSTextField(labelWithString: "")
     private let symbol = NSImageView()
     private static let inset: CGFloat = 8
-    private static let headerHeight: CGFloat = 47
+    private static let fallbackHeaderHeight: CGFloat = 47
+    private var headerHeight: NSLayoutConstraint?
     private var islandTop: NSLayoutConstraint?
-    private var toolbarCenter: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
     private var headerVisible = false
     private var pendingHeader: Bool?
@@ -401,14 +401,14 @@ private final class QuickPeekResultChrome: NSView {
         island.addSubview(body)
         let top = island.topAnchor.constraint(equalTo: pageHost.topAnchor)
         islandTop = top
-        let center = toolbar.centerYAnchor.constraint(equalTo: header.centerYAnchor)
-        toolbarCenter = center
+        let height = header.heightAnchor.constraint(equalToConstant: Self.fallbackHeaderHeight)
+        headerHeight = height
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
-            center,
+            height,
+            toolbar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 80),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             toolbar.heightAnchor.constraint(equalToConstant: 32),
@@ -469,7 +469,7 @@ private final class QuickPeekResultChrome: NSView {
 
     override func layout() {
         super.layout()
-        alignToolbarToWindowControls()
+        fitHeaderToWindowControls()
     }
 
     override func updateTrackingAreas() {
@@ -487,7 +487,7 @@ private final class QuickPeekResultChrome: NSView {
 
     private func updateHeader(at point: NSPoint) {
         let location = convert(point, from: nil)
-        let depth: CGFloat = headerVisible ? Self.headerHeight + 15 : 13
+        let depth: CGFloat = headerVisible ? (headerHeight?.constant ?? Self.fallbackHeaderHeight) + 15 : 13
         requestHeader(bounds.contains(location) && bounds.maxY - location.y <= depth)
     }
 
@@ -512,7 +512,7 @@ private final class QuickPeekResultChrome: NSView {
     private func setHeaderVisible(_ visible: Bool, animated: Bool = true) {
         if animated && visible == headerVisible { return }
         headerVisible = visible
-        alignToolbarToWindowControls()
+        fitHeaderToWindowControls()
         let controls = windowControls
 
         // Commit the WebKit viewport once. Animate the page's layer inside the fixed clip.
@@ -522,7 +522,7 @@ private final class QuickPeekResultChrome: NSView {
         let previousOpacity = header.layer?.presentation()?.opacity ?? Float(header.alphaValue)
         header.layer?.removeAllAnimations()
         header.alphaValue = visible ? 1 : 0
-        islandTop?.constant = visible ? Self.headerHeight - Self.inset : 0
+        islandTop?.constant = visible ? (headerHeight?.constant ?? Self.fallbackHeaderHeight) - Self.inset : 0
         layoutSubtreeIfNeeded()
 
         guard animated, BrowserMotion.enabled(for: self) else {
@@ -552,11 +552,17 @@ private final class QuickPeekResultChrome: NSView {
         }
     }
 
-    private func alignToolbarToWindowControls() {
-        guard let close = window?.standardWindowButton(.closeButton), close.bounds.height > 0 else { return }
+    private func fitHeaderToWindowControls() {
+        guard let headerHeight, let close = window?.standardWindowButton(.closeButton),
+              close.bounds.height > 0 else { return }
         let point = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: self)
-        let offset = (bounds.maxY - Self.headerHeight / 2) - point.y
-        if let toolbarCenter, abs(toolbarCenter.constant - offset) > 0.1 { toolbarCenter.constant = offset }
+        // AppKit owns the window controls. Mirror their top inset below the toolbar centerline.
+        let depth = bounds.maxY - point.y
+        guard (17...34).contains(depth) else { return }
+        let height = 2 * depth
+        guard abs(headerHeight.constant - height) > 0.1 else { return }
+        headerHeight.constant = height
+        if headerVisible { islandTop?.constant = height - Self.inset }
     }
 
     func setTitle(_ text: String, subtitle detail: String?, icon: HugeIcon) {
