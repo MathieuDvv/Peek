@@ -1,27 +1,90 @@
 <p align="center">
-  <img src="Resources/Peek.icon/Assets/PeekMark.svg" alt="Peek’s grid sphere mark" width="112" height="112">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/peek-mark-dark.svg">
+    <img src="docs/media/peek-mark-light.svg" alt="Peek’s grid sphere mark, slowly turning" width="120" height="120">
+  </picture>
 </p>
 
 <h1 align="center">Peek</h1>
 
 <p align="center"><strong>A native macOS browser for keeping your place on the web.</strong></p>
-<p align="center">Swift 6 · AppKit · WebKit · MIT</p>
+
+<p align="center">
+  <img alt="macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white">
+  <img alt="Swift 6.2" src="https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white">
+  <img alt="AppKit and WebKit" src="https://img.shields.io/badge/AppKit%20%C2%B7%20WebKit-native-0A84FF">
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-30D158">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-8E8E93"></a>
+</p>
+
+<p align="center">
+  <img src="docs/media/page-color.gif" alt="Switching tabs in Peek: the tab strip and address bar take on each site’s header color, from GitHub’s dark gray to Hacker News orange" width="880">
+</p>
 
 Peek brings together persistent pins, side-by-side browsing, and page-aware Chat in a compact window. It uses the WebKit that ships with macOS and has zero third-party Swift packages.
+
+<p align="center">
+  <a href="#build-and-run"><b>Build and run</b></a> ·
+  <a href="#what-you-can-do"><b>Features</b></a> ·
+  <a href="#keyboard-shortcuts"><b>Shortcuts</b></a> ·
+  <a href="#compatibility-notes"><b>Compatibility</b></a> ·
+  <a href="bench/README.md"><b>Benchmarks</b></a>
+</p>
+
+---
+
+## A closer look
+
+### Follow the page’s color
+
+The active tab and address bar adapt together as a site’s header changes, so the browser chrome feels like part of the page. Hover over the compact address to reveal the full URL.
+
+### Browse side by side
+
+<img src="docs/media/split-view.png" alt="Peek in split view: Stripe’s homepage on the left and the WebKit article on Wikipedia on the right, each pane with its own address bar" width="100%">
+
+Drag a tab down onto the page to pair it with the current tab. Drag the pair as a unit, resize the divider, or close either pane from the tab strip. <kbd>⌥</kbd><kbd>⌘</kbd>-click a link to open it in the other pane.
+
+### One bar for tabs, history, and commands
+
+<p align="center">
+  <img src="docs/media/command-bar.gif" alt="Typing “webkit” into Peek’s command bar: it offers a web search, the already-open Wikipedia tab, a Chat prompt, and suggestions" width="640">
+</p>
+
+Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser commands. The same query can go to the web or to Chat, and the Chat panel can take several tabs to compare.
+
+### Quick Peek and Little Peek
+
+<p align="center">
+  <img src="docs/media/quick-peek.gif" alt="The Quick Peek bar floating over a gradient while a question is typed into it" width="640">
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Quick Peek</b> floats a Search or Ask bar over whatever you’re doing. Press <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> from any app, and <kbd>Tab</kbd> to switch between Search and Ask. It stays available from the menu bar after you close the browser.
+      <br><br>
+      <b>Little Peek</b> opens links from other apps in a smaller window, so a link from chat or mail doesn’t pull you out of what you were doing. Both offer <b>Open in Peek</b> (<kbd>⌘</kbd><kbd>O</kbd>) when you want to keep the page.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/little-peek.png" alt="A Little Peek window showing the WebKit repository on GitHub, with an Open in Peek button in its title bar" width="100%">
+    </td>
+  </tr>
+</table>
 
 ## What you can do
 
 | | |
 | --- | --- |
-| **Keep your usual pages close** | Pins stay in sync across windows. They preload in the first regular window and load on selection in other windows. The new-tab page shows your bookmarks. |
-| **Browse side by side** | Drag a tab down onto the page to pair it with the current tab. Drag the pair as a unit, resize the divider, or close either pane from the tab strip. Option-Command-click a link to open it in the other pane. |
-| **Follow the page’s color** | The active tab and address bar adapt together as a site’s header changes. Hover over the compact address to reveal the full URL. |
-| **Search or ask** | The command bar searches tabs, history, and browser commands. Switch a query between web results and Chat in the same tab, or give the Chat panel several tabs to compare. |
-| **Switch contexts** | Use Spaces for sets of unpinned tabs. Quick Peek opens a floating Search or Ask window, and Little Peek can open links from other apps in a smaller window. Both offer **Open in Peek**. |
-| **Keep idle tabs light** | Background tabs can sleep after the interval you set. They restore their scroll position when reopened. Peek keeps tabs with drafts or playing media awake. |
-| **Read and manage site data** | Find text on the page, open Reader, print, or export a PDF. Private windows keep their browsing history and site data in memory. Reset saved camera and microphone choices or remove stored data by site in Settings. |
-| **Float a video** | Picture in Picture uses the macOS floating player for supported video. |
-| **Make it yours** | Install compatible Chrome Web Store or unpacked extensions. Unpinned extensions stay accessible from the toolbar menu. The built-in blocker can be turned off per site. |
+| 📌 **Keep your usual pages close** | Pins stay in sync across windows. They preload in the first regular window and load on selection in other windows. The new-tab page shows your bookmarks. |
+| 🪟 **Browse side by side** | Pair two tabs in one, move the pair as a unit, and resize or close either pane. |
+| 🎨 **Follow the page’s color** | The tab strip and address bar take on each site’s header color as you browse. |
+| 💬 **Search or ask** | The command bar searches tabs, history, and browser commands. Switch a query between web results and Chat in the same tab, or give the Chat panel several tabs to compare. |
+| 🗂️ **Switch contexts** | Use Spaces for sets of unpinned tabs. Quick Peek and Little Peek keep the web a keystroke away from other apps. |
+| 💤 **Keep idle tabs light** | Background tabs can sleep after the interval you set. They restore their scroll position when reopened. Peek keeps tabs with drafts or playing media awake. |
+| 📖 **Read and manage site data** | Find text on the page, open Reader, print, or export a PDF. Private windows keep their browsing history and site data in memory. Reset saved camera and microphone choices or remove stored data by site in Settings. |
+| 🎬 **Float a video** | Picture in Picture uses the macOS floating player for supported video. |
+| 🧩 **Make it yours** | Install compatible Chrome Web Store or unpacked extensions. Unpinned extensions stay accessible from the toolbar menu. The built-in blocker can be turned off per site. |
 
 ## Build and run
 
@@ -36,31 +99,52 @@ The script builds and signs a local app bundle, including the layered Liquid Gla
 
 ## Keyboard shortcuts
 
+<details open>
+<summary><b>Tabs and windows</b></summary>
+
 | Action | Shortcut |
 | --- | --- |
-| Pin or unpin the active tab | `⌘D` |
-| Bookmark the current page | `⇧⌘D` |
-| Show History | `⌘Y` |
-| Reopen the last closed tab | `⇧⌘T` |
-| Open a private window | `⇧⌘N` |
-| Find on page | `⌘F` |
-| Find the next or previous match | `⌘G` / `⇧⌘G` |
-| Print the page | `⌘P` |
-| Toggle Reader | `⌥⌘R` |
-| Open the command bar | `⌘K` |
-| Open a new tab beside the current one | `⌥⌘S` |
-| Focus the left or right pane | `⌥⌘←` / `⌥⌘→` |
-| Switch Spaces | `⌃1`–`⌃9` |
-| Toggle Picture in Picture | `⌥⌘P` |
-| Mute or unmute the active tab | `⇧⌘M` |
-| Open Ask | `⌘E` |
-| Ask about the current page | `⇧⌘E` |
-| Open Quick Peek from another app | `⌥⇧Space` by default |
-| Switch between Search and Ask in Quick Peek | `Tab` |
-| Move a Quick Peek result or Little Peek page into a tab | `⌘O` |
-| Clean up unpinned tabs | `⇧⌘K` |
+| Open the command bar | <kbd>⌘</kbd><kbd>K</kbd> |
+| Pin or unpin the active tab | <kbd>⌘</kbd><kbd>D</kbd> |
+| Bookmark the current page | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> |
+| Reopen the last closed tab | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>T</kbd> |
+| Open a new tab beside the current one | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> |
+| Focus the left or right pane | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>←</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd> |
+| Switch Spaces | <kbd>⌃</kbd><kbd>1</kbd>–<kbd>⌃</kbd><kbd>9</kbd> |
+| Clean up unpinned tabs | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd> |
+| Mute or unmute the active tab | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> |
+| Open a private window | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd> |
+| Show History | <kbd>⌘</kbd><kbd>Y</kbd> |
 
-`⌘Q` closes the browser windows and keeps Quick Peek available from its shortcut and the macOS menu bar. Choose **Reopen Peek** in the menu-bar menu to restore the browser session, or **Quit Peek Completely** to exit.
+</details>
+
+<details open>
+<summary><b>Pages</b></summary>
+
+| Action | Shortcut |
+| --- | --- |
+| Find on page | <kbd>⌘</kbd><kbd>F</kbd> |
+| Find the next or previous match | <kbd>⌘</kbd><kbd>G</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> |
+| Toggle Reader | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd> |
+| Print the page | <kbd>⌘</kbd><kbd>P</kbd> |
+| Toggle Picture in Picture | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd> |
+
+</details>
+
+<details open>
+<summary><b>Ask, Quick Peek, and Little Peek</b></summary>
+
+| Action | Shortcut |
+| --- | --- |
+| Open Ask | <kbd>⌘</kbd><kbd>E</kbd> |
+| Ask about the current page | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd> |
+| Open Quick Peek from another app | <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> by default |
+| Switch between Search and Ask in Quick Peek | <kbd>Tab</kbd> |
+| Move a Quick Peek result or Little Peek page into a tab | <kbd>⌘</kbd><kbd>O</kbd> |
+
+</details>
+
+<kbd>⌘</kbd><kbd>Q</kbd> closes the browser windows and keeps Quick Peek available from its shortcut and the macOS menu bar. Choose **Reopen Peek** in the menu-bar menu to restore the browser session, or **Quit Peek Completely** to exit.
 
 Use `/summarize`, `/tldr`, `/keypoints`, `/explain`, `/translate`, `/compare`, or `/reply` in Chat for common tasks.
 
@@ -70,8 +154,20 @@ Use `/summarize`, `/tldr`, `/keypoints`, `/explain`, `/translate`, `/compare`, o
 - **Extensions.** Peek runs extensions through `WKWebExtension`. Compatibility depends on the APIs each extension uses. Chrome’s proxy API and system-restricted helpers such as iCloud Passwords are unavailable in Peek.
 - **Passkeys.** Browser passkeys require Apple’s browser entitlement and a matching provisioning profile. The build script supports one via `PEEK_PROVISIONING_PROFILE`.
 
+## Benchmarks
+
+[`bench/`](bench) compares Peek with Safari and Chrome on Speedometer 3.1 and a 60-tab stress run, each on a clean profile with matched viewports. A bare `WKWebView` host separates WebKit’s own costs from Peek’s. See [`bench/README.md`](bench/README.md) to run it.
+
 ## Source and license
 
-Browser UI and navigation live in [`Sources/Peek/Browser`](Sources/Peek/Browser). [`Ask`](Sources/Peek/Ask), [`Blocker`](Sources/Peek/Blocker), and [`Extensions`](Sources/Peek/Extensions) hold the corresponding integrations. The editable Icon Composer project is in [`Resources/Peek.icon`](Resources/Peek.icon).
+| Path | What’s there |
+| --- | --- |
+| [`Sources/Peek/Browser`](Sources/Peek/Browser) | Browser UI, tabs, split view, and navigation |
+| [`Sources/Peek/Ask`](Sources/Peek/Ask) | Chat and page-aware Ask |
+| [`Sources/Peek/Blocker`](Sources/Peek/Blocker) | Filter-list conversion to WebKit content rules |
+| [`Sources/Peek/Extensions`](Sources/Peek/Extensions) | `WKWebExtension` hosting and Chrome Web Store installs |
+| [`Resources/Peek.icon`](Resources/Peek.icon) | The editable Icon Composer project |
 
-[MIT License](LICENSE)
+Peek is released under the [MIT License](LICENSE).
+
+<sub>Screenshots and recordings were captured from a fresh Peek profile. Site content belongs to its owners.</sub>
