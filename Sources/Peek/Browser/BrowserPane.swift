@@ -254,15 +254,15 @@ final class BrowserWindow: NSWindow {
     /// empty space: the border around the page when the strip is hidden.
     var canDragWindow: ((NSPoint) -> Bool)?
     weak var tabStrip: TabStripView?
-    private weak var pressedTab: TabItemView?
+    private var pressedStripItem: NSView?
     private var windowDrag: (mouse: NSPoint, origin: NSPoint)?
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
-            if tabStrip?.isHidden == false, let tab = tabStrip?.tabItem(at: event.locationInWindow) {
+            if tabStrip?.isHidden == false, let item = tabStrip?.draggableItem(at: event.locationInWindow) {
                 if !isKeyWindow { makeKeyAndOrderFront(nil) }
-                pressedTab = tab
-                tab.mouseDown(with: event)
+                pressedStripItem = item
+                item.mouseDown(with: event)
                 return
             }
             if event.clickCount == 1, !styleMask.contains(.fullScreen),
@@ -285,14 +285,14 @@ final class BrowserWindow: NSWindow {
                 return
             }
         }
-        if let pressedTab {
+        if let pressedStripItem {
             if event.type == .leftMouseDragged {
-                pressedTab.mouseDragged(with: event)
+                pressedStripItem.mouseDragged(with: event)
                 return
             }
             if event.type == .leftMouseUp {
-                self.pressedTab = nil
-                pressedTab.mouseUp(with: event)
+                self.pressedStripItem = nil
+                pressedStripItem.mouseUp(with: event)
                 return
             }
         }

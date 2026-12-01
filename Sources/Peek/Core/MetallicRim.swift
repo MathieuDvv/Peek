@@ -20,7 +20,8 @@ final class MetallicRim: NSView {
     /// Overall strength (dims the rim of an inactive pane).
     var intensity: CGFloat = 1 { didSet { renderIfIdle() } }
 
-    private var time: Double = 0
+    /// Where the flow is: at rest a still rim shows this moment of the pattern.
+    var time: Double = 0 { didSet { renderIfIdle() } }
     private var lastTick: CFTimeInterval?
     private var link: CADisplayLink?
     private var occlusionObserver: NSObjectProtocol?

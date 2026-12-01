@@ -12,7 +12,9 @@ extension HugeIcon {
             copy.accessibilityDescription = label
             return copy
         }
-        let body = svgBody.replacingOccurrences(of: "stroke-width=\"1.5\"", with: "stroke-width=\"\(stroke)\"")
+        // Peek draws its own set; Peek Legacy keeps Hugeicons.
+        let source = Edition.isLegacy ? svgBody : PeekIcons.body(for: self)
+        let body = source.replacingOccurrences(of: "stroke-width=\"1.5\"", with: "stroke-width=\"\(stroke)\"")
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">"#
             + body + "</svg>"
         let image = NSImage(data: Data(svg.utf8)) ?? NSImage(size: NSSize(width: size, height: size))

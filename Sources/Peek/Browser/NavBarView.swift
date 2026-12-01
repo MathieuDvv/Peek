@@ -38,6 +38,9 @@ final class NavBarView: NSView {
     let unpinnedExtensions = NavBarView.button(.puzzle, "Unpinned Extensions")
     /// Dia's "Chat" pill at the right end of the URL row.
     let chat = HoverButton()
+    /// Coding agents running on this Mac: a pill with their count, a dot that glows while one works.
+    let agents = HoverButton()
+    private var agentSessions: [AgentSession] = []
     private var foreground: NSColor = .labelColor
     private var shieldOn = true
     /// The URL field's rounded background shows only while hovered or being edited.
@@ -80,7 +83,8 @@ final class NavBarView: NSView {
         left.spacing = 4
         unpinnedExtensions.isHidden = true
         pictureInPicture.isHidden = true
-        let right = NSStackView(views: [extensions, unpinnedExtensions, pictureInPicture, shield, chat])
+        agents.isHidden = true
+        let right = NSStackView(views: [extensions, unpinnedExtensions, pictureInPicture, shield, agents, chat])
         right.spacing = 4
         for v in [left, addressPill, location, right] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -119,6 +123,12 @@ final class NavBarView: NSView {
             }
         }
 
+        agents.imagePosition = .imageLeading
+        agents.imageHugsTitle = true
+        agents.cornerRadius = 10
+        agents.horizontalPadding = 8
+        agents.translatesAutoresizingMaskIntoConstraints = false
+        agents.heightAnchor.constraint(equalToConstant: Self.controlHeight).isActive = true
         chat.imagePosition = .imageLeading
         chat.imageHugsTitle = true
         chat.cornerRadius = 10
@@ -153,9 +163,11 @@ final class NavBarView: NSView {
         if resultQuery != result?.query || showingChatResult != isChat { resultDraft = nil }
         resultQuery = result?.query
         showingChatResult = isChat
-        BrowserMotion.setHidden(result == nil, resultMode, pop: true)
+        // Without AI there's nothing to switch to: results pages show just the query.
+        let showsMode = result != nil && Prefs.aiEnabled
+        BrowserMotion.setHidden(!showsMode, resultMode, pop: true)
         // The menu is 4pt shorter than the bar: an equal 2pt inset on the left keeps it concentric.
-        locationLeading.constant = result == nil ? 10 : 2
+        locationLeading.constant = showsMode ? 2 : 10
         if let engine = result?.engineName {
             resultMode.titles = [engine, "Chat"]
             resultMode.setSelected(isChat ? 1 : 0, animated: !resultMode.isHidden)
@@ -232,6 +244,7 @@ final class NavBarView: NSView {
         chat.attributedTitle = NSAttributedString(string: "\u{2009}Chat", attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: foreground,
         ])
+        styleAgents()
         chat.baseColor = foreground.withAlphaComponent(0.08)
         chat.hoverColor = foreground.withAlphaComponent(0.14)
         for case let b as HoverButton in [back, forward, reload, shield, pictureInPicture, unpinnedExtensions] + extensions.arrangedSubviews {
@@ -245,6 +258,37 @@ final class NavBarView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         onAppearanceChange?()
+    }
+
+    /// Shows the agents pill for these sessions (hidden when there are none).
+    func showAgents(_ sessions: [AgentSession]) {
+        let changed = sessions != agentSessions
+        agentSessions = sessions
+        if agents.isHidden != sessions.isEmpty { BrowserMotion.setHidden(sessions.isEmpty, agents, pop: true) }
+        if changed { styleAgents() }
+    }
+
+    private func styleAgents() {
+        let working = agentSessions.filter { $0.status == .working }.count
+        let waiting = agentSessions.filter { $0.status == .waiting }.count
+        let title = NSMutableAttributedString()
+        // The dot: green while an agent works, amber when one waits for you, gray when all are idle.
+        let dot: NSColor = working > 0 ? .systemGreen : (waiting > 0 ? .systemOrange : foreground.withAlphaComponent(0.35))
+        title.append(NSAttributedString(string: "\u{25CF}\u{2009}", attributes: [
+            .font: NSFont.systemFont(ofSize: 8), .foregroundColor: dot, .baselineOffset: 1.5,
+        ]))
+        title.append(NSAttributedString(string: "\(agentSessions.count)", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium), .foregroundColor: foreground,
+        ]))
+        agents.attributedTitle = title
+        agents.image = HugeIcon.agents.image(size: 16, stroke: 1.6)
+        agents.contentTintColor = foreground.withAlphaComponent(0.78)
+        agents.hoverColor = foreground.withAlphaComponent(0.08)
+        let summary = [working > 0 ? "\(working) working" : nil, waiting > 0 ? "\(waiting) waiting for you" : nil]
+            .compactMap { $0 }.joined(separator: ", ")
+        let tip = agentSessions.count == 1 ? "1 agent" : "\(agentSessions.count) agents"
+        agents.toolTip = summary.isEmpty ? "\(tip) on this Mac" : "\(tip): \(summary)"
+        agents.setAccessibilityLabel(agents.toolTip)
     }
 
     func setShield(on: Bool, available: Bool) {

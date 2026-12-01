@@ -355,7 +355,7 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     run: send(#selector(AppDelegate.linkHints(_:)))),
             Command(title: "Open a Link in a Background Tab", icon: .link, shortcut: "⇧⌘J",
                     run: send(#selector(AppDelegate.linkHintsInBackground(_:)))),
-            Command(title: "Move Focus (Address, Page, Chat)", icon: .arrowUpRight, shortcut: "F6",
+            Command(title: Prefs.aiEnabled ? "Move Focus (Address, Page, Chat)" : "Move Focus (Address, Page)", icon: .arrowUpRight, shortcut: "F6",
                     run: send(#selector(AppDelegate.cycleFocus(_:)))),
             Command(title: "Mute Tab", icon: .volumeOff, shortcut: "⇧⌘M", run: send(#selector(AppDelegate.toggleMute(_:)))),
             Command(title: "Close Tabs to the Right", icon: .close, shortcut: nil, run: send(#selector(AppDelegate.closeTabsToRight(_:)))),
@@ -371,6 +371,13 @@ final class CommandBar: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             Command(title: "Settings", icon: .settings, shortcut: "⌘,", run: send(#selector(AppDelegate.showSettings(_:)))),
             Command(title: "New Space…", icon: .spaces, shortcut: nil, run: { [weak controller] in controller?.promptNewSpace() }),
         ]
+        if !Prefs.aiEnabled {
+            list.removeAll { $0.title.contains("Chat") }
+        } else if Prefs.showAgents {
+            list.append(Command(title: "Show Agents", icon: .agents, shortcut: nil, run: { [weak controller] in
+                controller?.showAgents()
+            }))
+        }
         for (i, space) in Spaces.all.enumerated() where space.id != (controller.space ?? Spaces.all.first?.id) {
             list.append(Command(title: "Switch to Space “\(space.name)”", icon: .spaces, shortcut: i < 9 ? "⌃\(i + 1)" : nil,
                                 run: { [weak controller] in controller?.switchSpace(to: space.id) }))

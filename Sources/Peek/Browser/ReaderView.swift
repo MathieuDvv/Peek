@@ -41,8 +41,11 @@ final class ReaderView: NSView, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
         if let tab {
-            if action.modifierFlags.contains(.command) { tab.window?.openTab(url: url, activate: false, after: tab) }
-            else { tab.window?.load(url, in: tab) }
+            if action.modifierFlags.contains(.command) {
+                tab.window?.openTab(url: url, activate: false, after: tab, groupWithSource: true)
+            } else {
+                tab.window?.load(url, in: tab)
+            }
         }
         return .cancel
     }

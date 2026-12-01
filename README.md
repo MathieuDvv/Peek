@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/peek-mark-dark.svg">
-    <img src="docs/media/peek-mark-light.svg" alt="Peek’s grid sphere mark, slowly turning" width="120" height="120">
-  </picture>
+  <img src="docs/media/peek-icon.png" alt="Peek’s app icon: a dotted chrome globe tucked into the corner of a black tile" width="128" height="128">
 </p>
 
 <h1 align="center">Peek</h1>
@@ -21,7 +18,7 @@
   <img src="docs/media/page-color.gif" alt="Switching tabs in Peek: the tab strip and address bar take on each site’s header color, from GitHub’s dark gray to Hacker News orange" width="880">
 </p>
 
-Peek brings together persistent pins, side-by-side browsing, and page-aware Chat in a compact window. It uses the WebKit that ships with macOS and has zero third-party Swift packages.
+Peek brings together persistent pins, side-by-side browsing, and page-aware Chat in a compact window. It wears liquid metal with a few brutalist edges: a dotted chrome globe, mono labels, and its own icon set. It uses the WebKit that ships with macOS and has zero third-party Swift packages.
 
 <p align="center">
   <a href="#build-and-run"><b>Build and run</b></a> ·
@@ -35,20 +32,37 @@ Peek brings together persistent pins, side-by-side browsing, and page-aware Chat
 
 ## A closer look
 
+### A look of its own
+
+<table>
+  <tr>
+    <td width="55%" valign="top">
+      <img src="docs/media/new-tab.gif" alt="Peek’s new tab page: a globe drawn in dithered chrome dots turns slowly above a blinking caret" width="100%">
+    </td>
+    <td width="45%" valign="top">
+      <img src="docs/media/profile.png" alt="Settings › Profile: a dark pass card with a liquid metal rim, a chrome pass number up its left edge, the name Ada Lovelace, local browsing stats, a halftone band and a barcode stub" width="100%">
+    </td>
+  </tr>
+</table>
+
+Liquid metal controls, with small brutalist touches. The new tab globe is drawn in dithered chrome dots and turns slowly. Icons are Peek’s own: rounded, but built from straight lines, with a few four-point glints. Favicons are tidied for the tab strip: square logos become small tiles, and one-color marks take the tab’s text color so they never disappear.
+
+Settings opens on **Profile**: a pass for this Mac, printed like a logistics label, with your name and stats counted locally. It tilts in 3D toward the pointer, and **Save Image…** exports it as a PNG.
+
 ### Follow the page’s color
 
 The active tab and address bar adapt together as a site’s header changes, so the browser chrome feels like part of the page. Hover over the compact address to reveal the full URL.
 
 ### Browse side by side
 
-<img src="docs/media/split-view.png" alt="Peek in split view: Stripe’s homepage on the left and the WebKit article on Wikipedia on the right, each pane with its own address bar" width="100%">
+<img src="docs/media/split-view.png" alt="Peek in split view: Stripe’s homepage on the left and the WebKit article on Wikipedia on the right, each pane with its own toolbar" width="100%">
 
 Drag a tab down onto the page to pair it with the current tab. Drag the pair as a unit, resize the divider, or close either pane from the tab strip. <kbd>⌥</kbd><kbd>⌘</kbd>-click a link to open it in the other pane.
 
 ### One bar for tabs, history, and commands
 
 <p align="center">
-  <img src="docs/media/command-bar.gif" alt="Typing “webkit” into Peek’s command bar: it offers a web search, the already-open Wikipedia tab, a Chat prompt, and suggestions" width="640">
+  <img src="docs/media/command-bar.gif" alt="Typing “webkit” into Peek’s command bar over GitHub: it offers a web search, a switch to the already-open Wikipedia tab, a Chat prompt, and suggestions" width="640">
 </p>
 
 Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser commands. The same query can go to the web or to Chat, and the Chat panel can take several tabs to compare.
@@ -56,7 +70,7 @@ Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser comma
 ### Quick Peek and Little Peek
 
 <p align="center">
-  <img src="docs/media/quick-peek.gif" alt="The Quick Peek bar floating over a gradient while a question is typed into it" width="640">
+  <img src="docs/media/quick-peek.gif" alt="The Quick Peek bar, a black pill with a liquid metal send button, while “how does WebKit render a page?” is typed into it and offered to Chat" width="640">
 </p>
 
 <table>
@@ -64,13 +78,28 @@ Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser comma
     <td width="50%" valign="top">
       <b>Quick Peek</b> floats a Search or Ask bar over whatever you’re doing. Press <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> from any app, and <kbd>Tab</kbd> to switch between Search and Ask. It stays available from the menu bar after you close the browser.
       <br><br>
-      <b>Little Peek</b> opens links from other apps in a smaller window, so a link from chat or mail doesn’t pull you out of what you were doing. Both offer <b>Open in Peek</b> (<kbd>⌘</kbd><kbd>O</kbd>) when you want to keep the page.
+      Links from other apps open in the same floating panel, so a link from chat or mail doesn’t pull you out of what you were doing. <b>Open in Peek</b> (<kbd>⌘</kbd><kbd>O</kbd>) moves the page into a tab.
+      <br><br>
+      <b>Little Peek</b>: hold <kbd>Space</kbd> and click a link to look at it in a card floating over the page. Keep it with <b>Open in New Tab</b> (<kbd>⌘</kbd><kbd>↩</kbd>) or <b>Open Here</b> (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd>), or press <kbd>Esc</kbd> to let it go.
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/little-peek.png" alt="A Little Peek window showing the WebKit repository on GitHub, with an Open in Peek button in its title bar" width="100%">
     </td>
   </tr>
 </table>
+
+### AI, only if you want it
+
+One switch in **Settings › AI** turns every AI feature on or off. Off, Peek is a plain browser: Chat, Ask, Write with Chat, Peek MCP and the agents menu disappear, with their menus and shortcuts, and nothing AI-related runs or listens.
+
+- **Peek MCP.** Coding agents on your Mac can list your tabs, read pages, take screenshots, and open, switch, or close tabs. Turn on **Let agents use Peek** and add it to Claude Code:
+
+  ```sh
+  claude mcp add peek -- /Applications/Peek.app/Contents/MacOS/Peek --mcp
+  ```
+
+  Other MCP clients run the same command as a stdio server. Peek listens on this Mac only and requires a key that only your account can read. Private windows are never shared. Letting agents run scripts on pages is a separate switch, off by default.
+- **Agents in the toolbar.** A small pill counts the Claude Code and Codex sessions running on your Mac. Its dot is green while one works and amber while one waits for you. Click it to see what each agent is doing and its last few steps.
 
 ## What you can do
 
@@ -84,6 +113,7 @@ Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser comma
 | 💤 **Keep idle tabs light** | Background tabs can sleep after the interval you set. They restore their scroll position when reopened. Peek keeps tabs with drafts or playing media awake. |
 | 📖 **Read and manage site data** | Find text on the page, open Reader, print, or export a PDF. Private windows keep their browsing history and site data in memory. Reset saved camera and microphone choices or remove stored data by site in Settings. |
 | 🎬 **Float a video** | Picture in Picture uses the macOS floating player for supported video. |
+| 🎟️ **Carry a pass** | Settings › Profile prints a ticket with your name and local stats. It tilts with the pointer and saves as a PNG. |
 | 🧩 **Make it yours** | Install compatible Chrome Web Store or unpacked extensions. Unpinned extensions stay accessible from the toolbar menu. The built-in blocker can be turned off per site. |
 
 ## Build and run
@@ -96,6 +126,8 @@ open build/Peek.app
 ```
 
 The script builds and signs a local app bundle, including the layered Liquid Glass icon. Pass `--install` to replace the copy in `/Applications` and launch it. For Chat features, connect your account in **Peek › Settings**. Browsing works independently of Chat sign-in.
+
+Prefer the previous design? `./scripts/build-legacy.sh` builds **Peek Legacy**: the same browser with the line globe, Hugeicons and the old icon. It keeps its own tabs and data folder, copies your Peek settings, extensions and bookmarks on first launch, and runs next to Peek.
 
 ## Keyboard shortcuts
 
@@ -159,7 +191,9 @@ With the tab bar hidden, the window border is the drag handle and a short label 
 | Ask about the current page | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd> |
 | Open Quick Peek from another app | <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> by default |
 | Switch between Search and Ask in Quick Peek | <kbd>Tab</kbd> |
-| Move a Quick Peek result or Little Peek page into a tab | <kbd>⌘</kbd><kbd>O</kbd> |
+| Move a Quick Peek result into a tab | <kbd>⌘</kbd><kbd>O</kbd> |
+| Little Peek: look at a link in a floating card | Hold <kbd>Space</kbd> and click |
+| Keep a Little Peek page in a new tab, or open it here | <kbd>⌘</kbd><kbd>↩</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> |
 
 </details>
 
@@ -183,9 +217,11 @@ Use `/summarize`, `/tldr`, `/keypoints`, `/explain`, `/translate`, `/compare`, o
 | --- | --- |
 | [`Sources/Peek/Browser`](Sources/Peek/Browser) | Browser UI, tabs, split view, and navigation |
 | [`Sources/Peek/Ask`](Sources/Peek/Ask) | Chat and page-aware Ask |
+| [`Sources/Peek/Agents`](Sources/Peek/Agents) | Peek MCP and the agents menu |
 | [`Sources/Peek/Blocker`](Sources/Peek/Blocker) | Filter-list conversion to WebKit content rules |
 | [`Sources/Peek/Extensions`](Sources/Peek/Extensions) | `WKWebExtension` hosting and Chrome Web Store installs |
-| [`Resources/Peek.icon`](Resources/Peek.icon) | The editable Icon Composer project |
+| [`Resources/Peek.icon`](Resources/Peek.icon) | The Icon Composer project; its artwork comes from `scripts/icon-art.py` |
+| [`Resources/PeekLegacy.icon`](Resources/PeekLegacy.icon) | Peek Legacy's icon (`scripts/legacy-icon-art.py`) |
 
 Peek is released under the [MIT License](LICENSE).
 

@@ -24,7 +24,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 git diff --quiet HEAD 2>/dev/null || BUILD_NUMBER="$BUILD_NUMBER.$(date +%s)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
-cp "$ICON_OUTPUT/Assets.car" "$ICON_OUTPUT/Peek.icns" "$ICON/Assets/PeekMark.svg" Resources/PeekGlyph.svg "$APP/Contents/Resources/"
+cp "$ICON_OUTPUT/Assets.car" "$ICON_OUTPUT/Peek.icns" Resources/PeekMark.svg Resources/PeekGlyph.svg "$APP/Contents/Resources/"
 cp "$BIN" "$APP/Contents/MacOS/Peek"
 strip -x "$APP/Contents/MacOS/Peek"
 

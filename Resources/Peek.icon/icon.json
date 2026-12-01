@@ -4,7 +4,7 @@
   },
   "groups" : [
     {
-      "name" : "Grid sphere",
+      "name" : "Dot sphere",
       "layers" : [
         {
           "fill-specializations" : [
@@ -16,14 +16,14 @@
             }
           ],
           "image-name" : "PeekIcon.svg",
-          "name" : "Grid sphere"
+          "name" : "Dot sphere"
         }
       ],
       "shadow" : {
         "kind" : "none",
         "opacity" : 0
       },
-      "specular" : true,
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
         "value" : 0

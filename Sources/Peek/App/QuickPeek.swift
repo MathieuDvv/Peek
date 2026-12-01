@@ -151,6 +151,9 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let height = QuickPeekBarSurface.height
         bar.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
         field.stringValue = ""
+        field.placeholderAttributedString = NSAttributedString(
+            string: Prefs.aiEnabled ? "Search or ask anything" : "Search or enter address",
+            attributes: [.foregroundColor: NSColor(white: 0.64, alpha: 1), .font: field.font!])
         forcedAsk = nil
         updateMode()
         bar.makeKeyAndOrderFront(nil)
@@ -181,9 +184,10 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private var prompt: String { field.currentEditor()?.string ?? field.stringValue }
 
-    private var asksChat: Bool { forcedAsk ?? OmniboxView.looksLikeQuestion(prompt) }
+    private var asksChat: Bool { Prefs.aiEnabled && (forcedAsk ?? OmniboxView.looksLikeQuestion(prompt)) }
 
     @objc private func toggleMode() {
+        guard Prefs.aiEnabled else { return }
         forcedAsk = !asksChat
         updateMode()
         bar.makeFirstResponder(field)
@@ -195,7 +199,8 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let visibleText = text.isEmpty ? field.placeholderAttributedString?.string ?? "" : text
         promptWidth?.constant = ceil((visibleText as NSString).size(withAttributes: [.font: font]).width) + 6
         let hasPrompt = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        mode.isHidden = !hasPrompt
+        // Without AI there's only Search: no mode to show or switch.
+        mode.isHidden = !hasPrompt || !Prefs.aiEnabled
         send.isEnabled = hasPrompt
 
         let ask = asksChat
@@ -229,7 +234,7 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             hide(); return true
         case #selector(NSResponder.insertNewline(_:)):
             let mods = NSApp.currentEvent?.modifierFlags ?? []
-            submit(ask: mods.contains(.command) ? true : mods.contains(.shift) ? false : asksChat)
+            submit(ask: mods.contains(.command) ? Prefs.aiEnabled : mods.contains(.shift) ? false : asksChat)
             return true
         default:
             return false
@@ -237,6 +242,16 @@ final class QuickPeek: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     // MARK: Result
+
+    /// A link from another app: it opens in the Quick Peek panel, ready to move into a tab with ⌘O.
+    func present(_ url: URL) {
+        hide(animated: false)
+        result?.close()
+        let window = QuickPeekResult(url: url)
+        window.onClose = { [weak self, weak window] in if self?.result === window { self?.result = nil } }
+        result = window
+        window.show()
+    }
 
     private func present(_ query: String, ask: Bool, from source: NSRect) {
         result?.close()

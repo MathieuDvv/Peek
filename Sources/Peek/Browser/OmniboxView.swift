@@ -120,6 +120,7 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
 
     /// Questions and requests go to Chat by default; everything else is a search.
     static func looksLikeQuestion(_ q: String) -> Bool {
+        guard Prefs.aiEnabled else { return false }
         let s = q.lowercased().trimmingCharacters(in: .whitespaces)
         if s.hasSuffix("?") { return true }
         let words = s.split(separator: " ")
@@ -224,7 +225,7 @@ final class OmniboxView: NSView, NSTextFieldDelegate {
             guard !q.isEmpty else { return true }
             let mods = NSApp.currentEvent?.modifierFlags ?? []
             if mods.contains([.command, .shift]) { onAction?(.search(q)) }
-            else if mods.contains([.command, .control]) { onAction?(.chat(q)) }
+            else if mods.contains([.command, .control]), Prefs.aiEnabled { onAction?(.chat(q)) }
             else { runSelected() }
             return true
         case #selector(NSResponder.cancelOperation(_:)):

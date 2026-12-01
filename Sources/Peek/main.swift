@@ -8,6 +8,10 @@ final class PeekApplication: NSApplication {
     }
 }
 
+// `Peek --mcp`: an agent started Peek as its MCP server. Relay to the running app; no windows.
+if CommandLine.arguments.contains("--mcp") { PeekMCPBridge.run() }
+
+Edition.seedLegacyOnce()
 let app = PeekApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

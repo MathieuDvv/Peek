@@ -26,6 +26,17 @@
     <string>Peek requests camera access when you allow a website to use your camera.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Peek requests microphone access when you allow a website to use your microphone.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- A browser opens http:// pages; App Transport Security would otherwise refuse them. -->
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+        <!-- Favicons and local development servers (http://localhost, *.local) load outside WebKit. -->
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>CFBundleURLTypes</key>

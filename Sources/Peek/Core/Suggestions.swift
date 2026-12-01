@@ -64,6 +64,7 @@ enum Suggestions {
             }
         }
 
+        if !Prefs.aiEnabled { primary.removeAll { $0.id == "chat" } }
         // The best guess, then the pages people usually want, then the other ways to send the text.
         var specs = [primary[0]] + pageRows + primary.dropFirst()
         var seen = Set([q.lowercased()])

@@ -126,10 +126,12 @@ extension BrowserWindowController {
             guard saved.url.isEmpty || url != nil else { continue }
             let tab = openTab(url: nil, activate: false, after: previous)
             if !saved.url.isEmpty, let url { tab.restore(url: url, title: saved.title) }
+            tab.group = saved.group
             restored[index] = tab
             previous = tab
         }
         restoreSplitPairs(space.splitPairs ?? [], tabs: restored)
+        arrangeTabGroups()
         return restored
     }
 

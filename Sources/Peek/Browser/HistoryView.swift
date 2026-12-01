@@ -234,7 +234,7 @@ final class HistoryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     private func open(_ url: URL, newTab: Bool) {
         guard let tab, let controller = tab.window else { return }
-        if newTab { controller.openTab(url: url, activate: false, after: tab) } else { controller.load(url, in: tab) }
+        if newTab { controller.openTab(url: url, activate: false, after: tab, groupWithSource: true) } else { controller.load(url, in: tab) }
     }
 
     private func deleteSelected() {

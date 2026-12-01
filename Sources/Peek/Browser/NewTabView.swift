@@ -94,7 +94,7 @@ final class NewTabView: NSView {
             logo.centerXAnchor.constraint(equalTo: centerXAnchor),
             // The SVG canvas has padding around the sphere.
             logo.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 4),
-            logo.widthAnchor.constraint(equalToConstant: 150),
+            logo.widthAnchor.constraint(equalToConstant: Edition.isLegacy ? 150 : 190),
             logo.heightAnchor.constraint(equalTo: logo.widthAnchor),
             privateNote.centerXAnchor.constraint(equalTo: centerXAnchor),
             privateNote.topAnchor.constraint(equalTo: composer.bottomAnchor, constant: 18),
@@ -120,6 +120,8 @@ final class NewTabView: NSView {
 
     /// Called each time the page is shown.
     func refresh() {
+        // Attaching tabs is for asking about them: gone with AI off.
+        addChip.isHidden = !Prefs.aiEnabled
         attached = []
         composer.clear()
         composer.chipsPinned = false
@@ -240,6 +242,7 @@ final class VignetteView: NSView {
     }
 
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+
 }
 
 /// A bookmark with a favicon and a truncated title.

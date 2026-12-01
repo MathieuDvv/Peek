@@ -5,11 +5,35 @@ extension Notification.Name {
     static let blockerListsDidChange = Notification.Name("PeekBlockerListsDidChange")
     static let blockerStatusDidChange = Notification.Name("PeekBlockerStatusDidChange")
     static let extensionsDidChange = Notification.Name("PeekExtensionsDidChange")
+    /// AI features were switched on or off (`Prefs.aiEnabled`), or one of their settings changed.
+    static let aiSettingsDidChange = Notification.Name("PeekAISettingsDidChange")
 }
 
 /// User settings, stored in UserDefaults. The API key lives in the Keychain instead.
 enum Prefs {
     private static let d = UserDefaults.standard
+
+    enum StartingTab: String, CaseIterable {
+        case lastOpened, newTab, custom
+
+        var title: String {
+            switch self {
+            case .lastOpened: "Last Opened Tab"
+            case .newTab: "New Tab"
+            case .custom: "Custom Tab"
+            }
+        }
+    }
+
+    static var startingTab: StartingTab {
+        get { d.string(forKey: "startingTab").flatMap(StartingTab.init(rawValue:)) ?? .lastOpened }
+        set { d.set(newValue.rawValue, forKey: "startingTab") }
+    }
+
+    static var startingTabURL: URL? {
+        get { d.string(forKey: "startingTabURL").flatMap(URL.init(string:)) }
+        set { d.set(newValue?.absoluteString, forKey: "startingTabURL") }
+    }
 
     /// Reads a switch, accepting both stored booleans and text such as a `-key NO` launch argument,
     /// which arrives as the string "NO" and would otherwise read as unset.
@@ -52,14 +76,52 @@ enum Prefs {
         set { d.set(newValue, forKey: "newTabButtonAfterTabs") }
     }
 
+    /// The master switch for everything AI: Ask and Chat, Write with Chat, the Peek MCP server and the
+    /// agents menu. Off, Peek is a plain browser: none of it shows, runs or listens.
+    static var aiEnabled: Bool {
+        get { flag("aiEnabled", default: true) }
+        set {
+            d.set(newValue, forKey: "aiEnabled")
+            NotificationCenter.default.post(name: .aiSettingsDidChange, object: nil)
+        }
+    }
+
+    /// Agents on this Mac (Claude Code, Codex…) can see and drive Peek's tabs over MCP.
+    static var mcpEnabled: Bool {
+        get { flag("mcpEnabled", default: false) }
+        set {
+            d.set(newValue, forKey: "mcpEnabled")
+            NotificationCenter.default.post(name: .aiSettingsDidChange, object: nil)
+        }
+    }
+
+    /// Agents connected over MCP may run scripts in pages (click, fill in, read anything the page can).
+    static var mcpAllowScripts: Bool {
+        get { flag("mcpAllowScripts", default: false) }
+        set {
+            d.set(newValue, forKey: "mcpAllowScripts")
+            NotificationCenter.default.post(name: .aiSettingsDidChange, object: nil)
+        }
+    }
+
+    /// The toolbar shows coding agents running on this Mac.
+    static var showAgents: Bool {
+        get { flag("showAgents", default: true) }
+        set {
+            d.set(newValue, forKey: "showAgents")
+            NotificationCenter.default.post(name: .aiSettingsDidChange, object: nil)
+        }
+    }
+
     /// Chat floats over the page instead of docking beside it.
     static var floatingChat: Bool {
         get { flag("floatingChat", default: false) }
         set { d.set(newValue, forKey: "floatingChat") }
     }
 
-    /// Links from other apps open in a small Little Peek window instead of a tab.
-    static var littlePeek: Bool {
+    /// A link from another app opens in the Quick Peek panel instead of a tab.
+    /// (Stored under the old Little Peek key, so an earlier choice carries over.)
+    static var linksInQuickPeek: Bool {
         get { flag("littlePeek", default: true) }
         set { d.set(newValue, forKey: "littlePeek") }
     }
@@ -131,9 +193,11 @@ enum Prefs {
     }
 
 
+    /// Named after the app ("Peek", "Peek Legacy"), so each build keeps its own tabs and data.
     static var supportDirectory: URL {
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Peek"
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Peek", isDirectory: true)
+            .appendingPathComponent(name.isEmpty ? "Peek" : name, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

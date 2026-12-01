@@ -13,6 +13,7 @@ enum Browser {
         c.userContentController = WKUserContentController()
         HeaderColor.shared.install(in: c.userContentController)
         AudioMonitor.shared.install(in: c.userContentController)
+        LittlePeek.Handler.shared.install(in: c.userContentController)
         PictureInPicture.shared.install(in: c)
         c.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
         c.preferences.isElementFullscreenEnabled = true
@@ -76,10 +77,12 @@ final class PeekWebView: WKWebView {
         super.willOpenMenu(menu, with: event)
         guard let tab else { return }
         // Right-clicking in a text field: let Chat write it.
-        let write = NSMenuItem(title: "Write with Chat…", action: #selector(writeWithChat), keyEquivalent: "")
-        write.target = self
-        menu.insertItem(.separator(), at: 0)
-        menu.insertItem(write, at: 0)
+        if Prefs.aiEnabled {
+            let write = NSMenuItem(title: "Write with Chat…", action: #selector(writeWithChat), keyEquivalent: "")
+            write.target = self
+            menu.insertItem(.separator(), at: 0)
+            menu.insertItem(write, at: 0)
+        }
         let items = tab.isPrivate ? [] : ExtensionManager.shared.contextMenuItems(for: tab)
         if !items.isEmpty {
             menu.addItem(.separator())
@@ -97,6 +100,9 @@ final class Tab: NSObject {
     var isPrivate: Bool { dataStore.map { !$0.isPersistent } ?? false }
 
     var isPinned = false
+    var group: TabGroup?
+    /// A short name for the tab that stays the same while it's open, for agents using Peek MCP.
+    private(set) lazy var agentID = String(UUID().uuidString.prefix(8)).lowercased()
     var pinID: UUID?
     private(set) var title = Browser.newTabTitle
     private(set) var favicon: NSImage?
@@ -541,7 +547,7 @@ extension Tab: WKNavigationDelegate {
         if action.navigationType == .linkActivated, window != nil,
            action.modifierFlags.contains(.command) || action.buttonNumber == 2,
            let url = action.request.url {
-            window?.openTab(url: url, activate: action.modifierFlags.contains(.shift), after: self)
+            window?.openTab(url: url, activate: action.modifierFlags.contains(.shift), after: self, groupWithSource: true)
             return (.cancel, preferences)
         }
         if action.targetFrame?.isMainFrame ?? true {
@@ -713,7 +719,7 @@ extension Tab: WKUIDelegate {
             return nil
         }
         let tab = Tab(configuration: configuration)
-        window.insert(tab, after: self, activate: true)
+        window.insert(tab, after: self, activate: true, groupWithSource: true)
         return tab.webView
     }
 

@@ -12,6 +12,8 @@ final class GlobeView: NSView {
 
     private let ink = CAGradientLayer()
     private let lines = CAShapeLayer()
+    /// The sphere as ordered-dither dots (Peek Legacy draws lines), seen through a chrome gradient.
+    private let dots = CALayer()
     private var link: CADisplayLink?
     private var start = CACurrentMediaTime()
     private var phase: CGFloat = 0
@@ -35,6 +37,11 @@ final class GlobeView: NSView {
         lines.lineCap = .round
         lines.lineJoin = .round
         ink.mask = lines
+        if !Edition.isLegacy {
+            dots.magnificationFilter = .nearest
+            dots.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+            ink.mask = dots
+        }
         layer?.addSublayer(ink)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -50,6 +57,7 @@ final class GlobeView: NSView {
         CATransaction.setDisableActions(true)
         ink.frame = bounds
         lines.frame = bounds
+        dots.frame = bounds
         CATransaction.commit()
         if bounds.size != lastSize { lastSize = bounds.size; redraw() }
     }
@@ -80,7 +88,39 @@ final class GlobeView: NSView {
         redraw()
     }
 
+    private func redrawDots(_ side: CGFloat) {
+        // About the line sphere's footprint (radius 330 of 1024), a dot every ~3pt.
+        let d = (side * 0.7).rounded()
+        let cells = max(12, Int(d / 3))
+        let scale = window?.backingScaleFactor ?? 2
+        let image = Dither.image(bounds.size, scale: scale) { ctx in
+            ctx.translateBy(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2)
+            let cell = d / CGFloat(cells)
+            Dither.fill(ctx, cols: cells, rows: cells, cell: cell, round: true, color: NSColor.white.cgColor) { i, j in
+                let nx = ((CGFloat(i) + 0.5) / CGFloat(cells)) * 2 - 1
+                let ny = ((CGFloat(j) + 0.5) / CGFloat(cells)) * 2 - 1
+                return Dither.sphere(nx * 1.04, ny * 1.04, phase: -phase)
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dots.contentsScale = scale
+        dots.contents = image
+        CATransaction.commit()
+    }
+
     private func updateColors() {
+        if !Edition.isLegacy {
+            // Chrome: bright and dark bands across the sphere, like polished metal catching a light.
+            let dark = Look.isDark(effectiveAppearance)
+            let stops: [UInt32] = dark ? [0xFFFFFF, 0x9A9DA3, 0xF4F5F7, 0x55585E, 0xD6D8DC]
+                                       : [0x3A3B40, 0x9EA1A7, 0x1E1F22, 0x7D8086, 0x2A2B2F]
+            ink.colors = stops.map { Look.rgb($0).cgColor }
+            ink.locations = [0, 0.3, 0.5, 0.72, 1]
+            ink.startPoint = CGPoint(x: 0.15, y: 0.1)
+            ink.endPoint = CGPoint(x: 0.85, y: 0.9)
+            return
+        }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let c = tint.usingColorSpace(.sRGB) ?? tint
             ink.colors = [c.cgColor, c.withAlphaComponent(c.alphaComponent * 0.7).cgColor,
@@ -95,6 +135,7 @@ final class GlobeView: NSView {
     private func redraw() {
         let side = min(bounds.width, bounds.height)
         guard side > 0 else { return }
+        if !Edition.isLegacy { redrawDots(side); return }
         let scale = side / Self.canvas
         let origin = CGPoint(x: bounds.midX, y: bounds.midY)
         let r = Self.radius * scale

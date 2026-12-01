@@ -44,8 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ContentBlocker.shared.start()
         ExtensionManager.shared.loadInstalled()
         ExtensionManager.shared.installDefaults()
-        restoreSession()
-        if windows.isEmpty { newWindow(nil) }
+        restoreSession(applyStartupPreference: true)
+        if windows.isEmpty { makeWindow(saved: nil, applyStartupPreference: true) }
         launched = true
         if !pendingOpenURLs.isEmpty { open(pendingOpenURLs); pendingOpenURLs = [] }
 
@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         responsivenessTimer?.tolerance = 0.5
         watchMemoryPressure()
         QuickPeek.shared.registerHotKey()
+        // AI extras start only when switched on in Settings › AI.
+        PeekMCP.shared.updateRunning()
+        AgentMonitor.shared.updateRunning()
         NSApp.activate()
     }
 
@@ -110,13 +113,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var incomingURLs: [URL] = []
 
     private func open(_ urls: [URL]) {
-        // Links from other apps open in a Little Peek window (promote it to a tab to keep it), when on.
-        var remaining = urls
-        if Prefs.littlePeek {
-            for u in urls where !u.isFileURL { LittlePeek.open(u) }
-            remaining = urls.filter(\.isFileURL)
-            if remaining.isEmpty { NSApp.activate(); return }
+        // A single link from another app opens in the Quick Peek panel (⌘O moves it into a tab), when on.
+        // Batches and files go straight to tabs.
+        if Prefs.linksInQuickPeek, urls.count == 1, let url = urls.first, !url.isFileURL {
+            QuickPeek.shared.present(url)
+            NSApp.activate()
+            return
         }
+        let remaining = urls
         restoreBrowserIfNeeded()
         let w = current.flatMap { $0.isPrivateWindow ? nil : $0 } ?? makeWindow(saved: nil, blank: false)
         w.openTabs(urls: remaining)
@@ -146,6 +150,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func cycleFocus(_ sender: Any?) { current?.cycleFocus(backwards: false) }
     @objc func cycleFocusBackwards(_ sender: Any?) { current?.cycleFocus(backwards: true) }
     @objc func showQuickPeek(_ sender: Any?) { QuickPeek.shared.toggle() }
+    @objc func showAgents(_ sender: Any?) { current?.showAgents() }
+
+    private weak var aiMenu: NSMenu?
+    private static let aiActions: Set<Selector> = [#selector(ask(_:)), #selector(askPage(_:)),
+                                                   #selector(toggleChatFloating(_:)), #selector(showAgents(_:))]
+
+    /// With AI off, its menu items are gone (their shortcuts too).
+    @objc private func updateAIMenu() {
+        for entry in aiMenu?.items ?? [] {
+            if entry.representedObject as? String == "ai" { entry.isHidden = !Prefs.aiEnabled }
+            if let action = entry.action, Self.aiActions.contains(action) {
+                entry.isHidden = !Prefs.aiEnabled || (action == #selector(showAgents(_:)) && !Prefs.showAgents)
+            }
+        }
+    }
 
     // MARK: Quick Peek in the menu bar
 
@@ -191,8 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Windows
 
     @discardableResult
-    private func makeWindow(saved: SavedWindow?, blank: Bool = true, isPrivate: Bool = false) -> BrowserWindowController {
-        let w = BrowserWindowController(saved: saved, isPrivate: isPrivate)
+    private func makeWindow(saved: SavedWindow?, blank: Bool = true, isPrivate: Bool = false,
+                            applyStartupPreference: Bool = false) -> BrowserWindowController {
+        let w = BrowserWindowController(saved: saved, isPrivate: isPrivate, applyStartupPreference: applyStartupPreference)
         windows.append(w)
         if let last = windows.dropLast().last?.window, saved == nil {
             w.window?.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))
@@ -279,15 +299,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func saveSession() {
         guard !quickPeekOnly else { return }
         // Private windows leave nothing behind.
-        let data = try? JSONEncoder().encode(windows.filter { !$0.isPrivateWindow }.map(\.saved))
+        let regular = windows.filter { !$0.isPrivateWindow }
+        let front = current.flatMap { regular.contains($0) ? $0 : nil } ?? regular.last
+        let snapshots = regular.map { window in
+            var snapshot = window.saved
+            snapshot.wasFrontmost = window === front ? true : nil
+            return snapshot
+        }
+        let data = try? JSONEncoder().encode(snapshots)
         try? data?.write(to: sessionURL, options: .atomic)
     }
 
-    private func restoreSession() {
+    private func restoreSession(applyStartupPreference: Bool = false) {
         guard let data = try? Data(contentsOf: sessionURL),
               var saved = try? JSONDecoder().decode([SavedWindow].self, from: data) else { return }
         PinnedTabs.migrate(&saved)
-        for s in saved where !s.tabs.isEmpty { makeWindow(saved: s) }
+        let restorable = saved.filter { !$0.tabs.isEmpty }
+        var frontIndex = restorable.lastIndex { $0.wasFrontmost == true } ?? restorable.indices.last
+        if applyStartupPreference, Prefs.startingTab == .custom, let url = Prefs.startingTabURL?.absoluteString {
+            func containsCustomTab(_ window: SavedWindow) -> Bool { window.tabs.contains { $0.url == url } }
+            if let index = frontIndex, !containsCustomTab(restorable[index]) {
+                frontIndex = restorable.lastIndex(where: containsCustomTab) ?? index
+            }
+        }
+        var front: BrowserWindowController?
+        for (index, snapshot) in restorable.enumerated() {
+            let window = makeWindow(saved: snapshot, applyStartupPreference: applyStartupPreference && index == frontIndex)
+            if index == frontIndex { front = window }
+        }
+        front?.showWindow(nil)
     }
 
     // MARK: Menu actions
@@ -643,10 +683,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.addItem(item("Zoom Out", #selector(zoomOut(_:)), "-"))
         view.addItem(item("Actual Size", #selector(zoomReset(_:)), "0"))
         view.addItem(item("Toggle Picture in Picture", #selector(pictureInPicture(_:)), "p", [.command, .option]))
-        view.addItem(.separator())
+        let aiSeparator = NSMenuItem.separator()
+        aiSeparator.representedObject = "ai"
+        view.addItem(aiSeparator)
         view.addItem(item("Ask", #selector(ask(_:)), "e"))
         view.addItem(item("Ask on This Page", #selector(askPage(_:)), "e", [.command, .shift]))
         view.addItem(item("Float Chat", #selector(toggleChatFloating(_:)), "e", [.command, .option]))
+        view.addItem(item("Show Agents", #selector(showAgents(_:)), ""))
+        aiMenu = view
+        updateAIMenu()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateAIMenu), name: .aiSettingsDidChange, object: nil)
         view.addItem(.separator())
         view.addItem(item("Toggle Blocker for This Site", #selector(toggleBlockerForSite(_:)), "b", [.command, .shift]))
         view.addItem(.separator())
@@ -718,6 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 extension AppDelegate: NSMenuItemValidation {
     /// Keeps the View menu's toggles named for what they'll do in the current window.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let action = item.action, Self.aiActions.contains(action), !Prefs.aiEnabled { return false }
         guard let controller = current else { return true }
         switch item.action {
         case #selector(toggleFocusMode(_:)):

@@ -84,6 +84,8 @@ final class TabStripView: NSView {
     }
     /// The shared gray container behind all pinned tabs.
     private var pinnedGroups: [NSRect] = []
+    private var groupBackgrounds: [(frame: NSRect, color: NSColor)] = []
+    private var groupHeaders: [UUID: TabGroupHeaderView] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -140,9 +142,11 @@ final class TabStripView: NSView {
         let new = menu.addItem(withTitle: "New Tab", action: #selector(menuNewTab), keyEquivalent: "t")
         new.target = self
         menu.addItem(.separator())
+        let namesByID = Dictionary(uniqueKeysWithValues: controller.namedTabGroups.map { ($0.id, $0.name) })
         for group in controller.tabGroups {
             guard let tab = group.first else { continue }
-            let title = group.map(\.title).joined(separator: " · ")
+            let names = group.map(\.title).joined(separator: " · ")
+            let title = tab.group.flatMap { namesByID[$0.id] }.map { "\($0)  ›  \(names)" } ?? names
             let item = NSMenuItem(title: title.count > 60 ? String(title.prefix(59)) + "…" : title,
                                   action: #selector(menuSelect(_:)), keyEquivalent: "")
             item.target = self
@@ -199,6 +203,10 @@ final class TabStripView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         NSColor.labelColor.withAlphaComponent(dark ? 0.11 : 0.065).setFill()
         for g in pinnedGroups { NSBezierPath(roundedRect: g, xRadius: Chrome.pillRadius, yRadius: Chrome.pillRadius).fill() }
+        for (frame, color) in groupBackgrounds {
+            color.withAlphaComponent(dark ? 0.18 : 0.11).setFill()
+            NSBezierPath(roundedRect: frame, xRadius: Chrome.pillRadius, yRadius: Chrome.pillRadius).fill()
+        }
     }
 
     func reload() {
@@ -235,6 +243,7 @@ final class TabStripView: NSView {
             }()
             view.isActive = group.contains { $0 === controller.activeTab }
             view.groupPinned = group.contains(where: \.isPinned)
+            view.groupColor = tab.group?.color
             view.splitTabs = controller.splitTabs(for: tab)
             view.refresh()
         }
@@ -252,25 +261,30 @@ final class TabStripView: NSView {
         guard let view else { return }
         view.splitTabs = controller.splitTabs(for: view.tab)
         view.refresh()
+        if let group = tab.group, let header = groupHeaders[group.id], group.automaticallyNamed == true {
+            header.name = controller.displayGroup(group).name
+        }
     }
 
-    func tabItem(at pointInWindow: NSPoint) -> TabItemView? {
+    func draggableItem(at pointInWindow: NSPoint) -> NSView? {
         let point = convert(pointInWindow, from: nil)
         guard bounds.contains(point), point.x < trailingControlsMinX else { return nil }
-        return items.values.first { $0.acceptsTabPress(at: point) }
+        if let header = groupHeaders.values.first(where: { $0.frame.contains(point) }) { return header }
+        return items.values.first { !$0.isHidden && $0.acceptsTabPress(at: point) }
     }
 
     func canMoveWindow(at pointInWindow: NSPoint) -> Bool {
         let point = convert(pointInWindow, from: nil)
         return bounds.contains(point) && point.x >= leadingInset && !newTabButton.frame.contains(point)
             && !downloads.frame.contains(point) && (spaceButton.isHidden || !spaceButton.frame.contains(point))
-            && !items.values.contains { $0.containsBody(at: point) }
+            && !groupHeaders.values.contains { $0.frame.contains(point) }
+            && !items.values.contains { !$0.isHidden && $0.containsBody(at: point) }
     }
 
     func drag(_ tab: Tab, centerX: CGFloat) {
         guard let controller, let source = items[ObjectIdentifier(tab)] else { return }
         let group = controller.tabGroups.compactMap { $0.first.flatMap { items[ObjectIdentifier($0)] } }
-            .filter { $0.groupPinned == source.groupPinned }
+            .filter { !$0.isHidden && $0.groupPinned == source.groupPinned }
         if draggedItem !== source {
             draggedItem = source
             addSubview(source, positioned: .above, relativeTo: nil)
@@ -282,24 +296,98 @@ final class TabStripView: NSView {
         let current = source.frame.midX
         let goingLeft = centerX < current
         let candidates = group.filter {
+            guard tab.group == nil || tab.group?.id == $0.tab.group?.id else { return false }
             let peer = $0.frame.midX
             let threshold = (peer + current) / 2
             return goingLeft ? peer < current && centerX < threshold : peer > current && centerX > threshold
         }
-        if let target = goingLeft ? candidates.first : candidates.last {
-            controller.moveTab(tab, to: target.tab)
+        let target: Tab?
+        if tab.group == nil && !source.groupPinned {
+            let blocks = dragBlocks()
+            let peers = blocks.filter { $0.tab !== tab }
+            target = goingLeft
+                ? peers.first(where: { $0.frame.midX < current && centerX < $0.frame.midX })?.tab
+                : peers.last(where: { $0.frame.midX > current && centerX > $0.frame.midX })?.tab
+        } else {
+            target = (goingLeft ? candidates.first : candidates.last)?.tab
+        }
+        if let target {
+            controller.moveTab(tab, to: target)
             layoutSubtreeIfNeeded()
         }
         BrowserMotion.setHorizontalOffset(draggedCenter - source.frame.midX, on: source)
     }
 
-    func endDrag() {
+    func endDrag(at point: NSPoint?) {
         guard let draggedItem else { return }
+        if let point, bounds.contains(point), let id = draggedItem.tab.group?.id {
+            let blocks = dragBlocks()
+            if let home = blocks.first(where: { $0.tab.group?.id == id }),
+               point.x < home.frame.minX || point.x > home.frame.maxX {
+                let next = blocks.first { point.x < $0.frame.midX }
+                if let target = next ?? blocks.last {
+                    controller?.detachTab(draggedItem.tab, past: target.tab, after: next == nil)
+                    layoutSubtreeIfNeeded()
+                }
+            }
+        }
         let offset = draggedItem.visualOffset
         self.draggedItem = nil
         BrowserMotion.slide(draggedItem, from: offset)
         if let active = items.values.first(where: \.isActive) {
             addSubview(active, positioned: .above, relativeTo: nil)
+        }
+    }
+
+    private func dragBlocks() -> [(tab: Tab, frame: NSRect)] {
+        var blocks: [(tab: Tab, frame: NSRect)] = []
+        for unit in controller?.tabGroups ?? [] {
+            guard let tab = unit.first, let item = items[ObjectIdentifier(tab)],
+                  !item.isHidden, !item.groupPinned else { continue }
+            let body = item.frame.insetBy(dx: Chrome.flare, dy: 0)
+            if let id = tab.group?.id, let last = blocks.indices.last, blocks[last].tab.group?.id == id {
+                blocks[last].frame = blocks[last].frame.union(body)
+            } else {
+                let frame = tab.group.flatMap { groupHeaders[$0.id] }.map { $0.frame.union(body) } ?? body
+                blocks.append((tab, frame))
+            }
+        }
+        return blocks
+    }
+
+    func dragGroup(_ id: UUID, to x: CGFloat) {
+        let blocks = dragBlocks()
+        guard let index = blocks.firstIndex(where: { $0.tab.group?.id == id }) else { return }
+        if let target = blocks.prefix(index).first(where: { x < $0.frame.midX }) {
+            controller?.moveTabGroup(id, past: target.tab, after: false)
+        } else if let target = blocks.dropFirst(index + 1).last(where: { x > $0.frame.midX }) {
+            controller?.moveTabGroup(id, past: target.tab, after: true)
+        }
+        layoutSubtreeIfNeeded()
+    }
+
+    func renameGroup(_ id: UUID) {
+        guard let controller, let group = controller.namedTabGroups.first(where: { $0.id == id }) else { return }
+        askGroupName(title: "Rename Tab Group", value: group.name) { [weak controller] name in
+            if name != group.name { controller?.renameTabGroup(group, to: name) }
+        }
+    }
+
+    func askGroupName(title: String, value: String, onSave: @escaping (String) -> Void) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = value
+        field.placeholderString = "Group name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { onSave(name) }
         }
     }
 
@@ -361,24 +449,71 @@ final class TabStripView: NSView {
         // When even icon-sized tabs don't fit, the ones that don't are hidden (they stay in the chevron's
         // menu); the active tab always keeps a slot.
         let minWidth: CGFloat = 44
-        let fitting = max(1, Int((available + gap) / (minWidth + gap)))
-        var shown = regular
-        if regular.count > fitting {
-            shown = Array(regular.prefix(fitting))
-            if let active = regular.first(where: \.isActive), !shown.contains(where: { $0 === active }) {
-                shown[shown.count - 1] = active
-            }
+        let minSplitWidth: CGFloat = 120
+        let headingWidth: CGFloat = 88
+        let active = regular.first(where: \.isActive)
+        func minimumWidth(_ tab: TabItemView) -> CGFloat { tab.splitTabs == nil ? minWidth : minSplitWidth }
+        var spaceLeft = available - (active.map { minimumWidth($0) + gap } ?? 0)
+        var shownGroups: Set<UUID> = []
+        if let id = active?.tab.group?.id {
+            shownGroups.insert(id)
+            spaceLeft -= headingWidth
+        }
+        let shown = regular.filter { tab in
+            if tab === active { return true }
+            let id = tab.tab.group?.id
+            let heading = id.map { !shownGroups.contains($0) } ?? false
+            let cost = minimumWidth(tab) + gap + (heading ? headingWidth : 0)
+            guard cost <= spaceLeft + gap || (active == nil && spaceLeft == available) else { return false }
+            spaceLeft -= cost
+            if let id { shownGroups.insert(id) }
+            return true
+        }
+        // Keep the active tab usable even when the pinned tabs and toolbar take up most of the strip.
+        if shown.count == 1, let first = shown.first, minimumWidth(first) + headingWidth > available {
+            shownGroups.removeAll()
         }
         for tab in regular { tab.isHidden = !shown.contains { $0 === tab } }
         let count = CGFloat(max(shown.count, 1))
-        let usable = available - gap * (count - 1)
+        let usable = available - gap * (count - 1) - headingWidth * CGFloat(shownGroups.count)
         let splitCount = CGFloat(shown.filter { $0.splitTabs != nil }.count)
-        let splitWidth = max(120, min(190, usable / count))
+        let splitWidth = max(minSplitWidth, min(190, usable / count))
         let standardWidth = max(minWidth, min(190, (usable - splitCount * splitWidth) / max(1, count - splitCount)))
         isCrowded = shown.count < regular.count || (standardWidth < 76 && CGFloat(regular.count) > splitCount)
+        for (id, header) in groupHeaders where !shownGroups.contains(id) {
+            header.removeFromSuperview()
+            groupHeaders[id] = nil
+        }
+        let names = Dictionary(uniqueKeysWithValues: controller.namedTabGroups.map { ($0.id, $0.name) })
+        groupBackgrounds = []
         for tab in shown {
+            if let group = tab.tab.group, shownGroups.remove(group.id) != nil {
+                let header = groupHeaders[group.id] ?? {
+                    let header = TabGroupHeaderView(id: group.id, strip: self)
+                    groupHeaders[group.id] = header
+                    addSubview(header, positioned: .below, relativeTo: nil)
+                    return header
+                }()
+                header.name = names[group.id] ?? group.name
+                let previous = header.frame
+                let frame = NSRect(x: x, y: top + TabItemView.pillTop, width: headingWidth,
+                                   height: h - TabItemView.pillTop - TabItemView.pillBottomInset)
+                if previous != frame {
+                    let offset = header.layer?.presentation()?.transform.m41 ?? 0
+                    header.frame = frame
+                    if animateLayout, !previous.isEmpty {
+                        BrowserMotion.slide(header, from: previous.midX + offset - frame.midX)
+                    }
+                }
+                groupBackgrounds.append((NSRect(x: x, y: top + TabItemView.pillTop, width: 0,
+                                                height: h - TabItemView.pillTop - TabItemView.pillBottomInset), group.color))
+                x += headingWidth
+            }
             let width = tab.splitTabs == nil ? standardWidth : splitWidth
             place(tab, at: NSRect(x: x - f, y: top, width: width + 2 * f, height: h))
+            if let id = tab.tab.group?.id, groupHeaders[id] != nil, let index = groupBackgrounds.indices.last {
+                groupBackgrounds[index].frame.size.width = x + width - groupBackgrounds[index].frame.minX
+            }
             x += width + gap
         }
         if afterTabs {
@@ -400,6 +535,79 @@ final class TabStripView: NSView {
         } else if animateLayout {
             BrowserMotion.slide(item, from: visualCenter - frame.midX)
         }
+    }
+}
+
+private final class TabGroupHeaderView: NSView {
+    private let id: UUID
+    private weak var strip: TabStripView?
+    private let label = NSTextField(labelWithString: "")
+    private var startX: CGFloat?
+    private var dragging = false
+
+    var name: String {
+        get { label.stringValue }
+        set {
+            guard newValue != name else { return }
+            label.stringValue = newValue
+            toolTip = "\(newValue)\nDrag to move · Double-click to rename"
+            setAccessibilityLabel(newValue)
+        }
+    }
+
+    init(id: UUID, strip: TabStripView) {
+        self.id = id
+        self.strip = strip
+        super.init(frame: .zero)
+        wantsLayer = true
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.lineBreakMode = .byTruncatingTail
+        label.textColor = .labelColor
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityHelp("Rename tab group")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 8, y: (bounds.height - 14) / 2, width: bounds.width - 16, height: 14)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        startX = event.locationInWindow.x
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let strip, let startX, dragging || abs(event.locationInWindow.x - startX) >= 5 else { return }
+        NSCursor.closedHand.set()
+        dragging = true
+        strip.dragGroup(id, to: strip.convert(event.locationInWindow, from: nil).x)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragging {
+            NSCursor.openHand.set()
+            if strip?.controller?.isPrivateWindow == false { AppDelegate.shared.saveSession() }
+        } else if event.clickCount == 2 {
+            strip?.renameGroup(id)
+        }
+        dragging = false
+        startX = nil
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        strip?.renameGroup(id)
+        return true
     }
 }
 
@@ -434,6 +642,7 @@ final class TabItemView: NSView {
     }
     var isActive = false { didSet { if oldValue != isActive { needsDisplay = true } } }
     var groupPinned = false
+    var groupColor: NSColor? { didSet { needsDisplay = true } }
     var splitTabs: (left: Tab, right: Tab)?
     var isClosing = false
     var visualOffset: CGFloat { layer?.presentation()?.transform.m41 ?? layer?.transform.m41 ?? 0 }
@@ -538,7 +747,11 @@ final class TabItemView: NSView {
             }
             // Dark favicons vanish on the dark frame: give them a light plate (like Safari's favorites).
             let background = isActive ? activeColor : Chrome.frame
-            let needsPlate = splitTabs == nil && !tab.isBlank && tab.favicon.map {
+            // Peek (not Legacy): every favicon gets its own small treatment instead (tile, recolor, disc or fit).
+            if !Edition.isLegacy, splitTabs == nil, !tab.isBlank, let favicon = tab.favicon {
+                icon.image = FaviconStyle.tab(favicon, background: background.opaque(over: Chrome.frame), text: text)
+            }
+            let needsPlate = Edition.isLegacy && splitTabs == nil && !tab.isBlank && tab.favicon.map {
                 !$0.isTemplate && ($0.averageLuminance ?? 1) < 0.22 && background.luminance < 0.2
             } ?? false
             if needsPlate, let favicon = tab.favicon {
@@ -586,6 +799,11 @@ final class TabItemView: NSView {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             NSColor.labelColor.withAlphaComponent((dark ? 0.13 : 0.09) * hoverAmount).setFill()
             path.fill()
+        }
+        if let groupColor {
+            let mark = NSRect(x: body.minX + 9, y: pillRect.maxY - 3, width: body.width - 18, height: 2)
+            groupColor.withAlphaComponent(isActive ? 0.85 : 0.55).setFill()
+            NSBezierPath(roundedRect: mark, xRadius: 1, yRadius: 1).fill()
         }
     }
 
@@ -710,13 +928,13 @@ final class TabItemView: NSView {
         defer { mouseDownPoint = nil; isDragging = false }
         guard mouseDownPoint != nil else { return }
         if isDragging {
-            strip?.endDrag()
+            strip?.endDrag(at: strip?.convert(event.locationInWindow, from: nil))
             if isOverPage {
                 isOverPage = false
                 strip?.controller?.setDropHint(false)
                 strip?.controller?.dropTabToSplit(tab)
             }
-            AppDelegate.shared.saveSession()
+            if strip?.controller?.isPrivateWindow == false { AppDelegate.shared.saveSession() }
         } else {
             strip?.controller?.selectTabGroup(containing: tab)
         }
@@ -739,6 +957,29 @@ final class TabItemView: NSView {
         m.addItem(withTitle: "Duplicate Tab", action: #selector(duplicate), keyEquivalent: "").target = self
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
         if let controller = strip?.controller {
+            if !groupPinned {
+                let groups = NSMenu()
+                groups.addItem(withTitle: "New Group…", action: #selector(createGroup), keyEquivalent: "").target = self
+                let destinations = controller.namedTabGroups.filter { $0.id != tab.group?.id }
+                if !destinations.isEmpty { groups.addItem(.separator()) }
+                for destination in destinations {
+                    let item = groups.addItem(withTitle: destination.name, action: #selector(moveToGroup(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = destination
+                }
+                let item = NSMenuItem(title: "Move Tab to Group", action: nil, keyEquivalent: "")
+                item.submenu = groups
+                m.addItem(item)
+                if let group = tab.group.map(controller.displayGroup) {
+                    m.addItem(withTitle: "Rename “\(group.name)”…", action: #selector(renameGroup), keyEquivalent: "").target = self
+                    if group.automaticallyNamed != true {
+                        m.addItem(withTitle: "Use Suggested Name", action: #selector(useSuggestedName), keyEquivalent: "").target = self
+                    }
+                    m.addItem(withTitle: "Remove Tab from Group", action: #selector(removeFromGroup), keyEquivalent: "").target = self
+                    m.addItem(withTitle: "Ungroup All Tabs in “\(group.name)”", action: #selector(dissolveGroup), keyEquivalent: "").target = self
+                }
+                m.addItem(.separator())
+            }
             let splitMenu = NSMenu()
             splitMenu.addItem(withTitle: "New Tab", action: #selector(splitWithNewTab), keyEquivalent: "").target = self
             let partner = controller.splitPartner(of: tab)
@@ -771,6 +1012,36 @@ final class TabItemView: NSView {
     }
 
     @objc private func pin() { strip?.controller?.togglePinTabGroup(containing: tab) }
+    @objc private func createGroup() {
+        guard let strip, let controller = strip.controller else { return }
+        let members = [tab] + (controller.splitPartner(of: tab).map { [$0] } ?? [])
+        let suggestion = TabGroup.suggestedName(for: members)
+        strip.askGroupName(title: "New Tab Group", value: suggestion) { [weak controller, tab] name in
+            controller?.setTabGroup(TabGroup(name: name, automaticallyNamed: name == suggestion), for: tab)
+        }
+    }
+
+    @objc private func moveToGroup(_ item: NSMenuItem) {
+        guard let group = item.representedObject as? TabGroup else { return }
+        strip?.controller?.setTabGroup(group, for: tab)
+    }
+
+    @objc private func renameGroup() {
+        if let id = tab.group?.id { strip?.renameGroup(id) }
+    }
+
+    @objc private func useSuggestedName() {
+        if let group = tab.group { strip?.controller?.renameTabGroup(group, to: nil) }
+    }
+
+    @objc private func removeFromGroup() { strip?.controller?.setTabGroup(nil, for: tab) }
+
+    @objc private func dissolveGroup() {
+        guard let group = tab.group, let controller = strip?.controller else { return }
+        for member in controller.tabs where member.group?.id == group.id { member.group = nil }
+        strip?.reload()
+    }
+
     @objc private func splitWithNewTab() { strip?.controller?.split(tab) }
     @objc private func splitWithTab(_ item: NSMenuItem) {
         guard let other = item.representedObject as? Tab else { return }

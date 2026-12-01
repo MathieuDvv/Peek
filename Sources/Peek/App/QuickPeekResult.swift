@@ -19,7 +19,12 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     private var slide: Task<Void, Never>?
     private var expandedFrame: NSRect?
 
-    init(query: String, ask: Bool) {
+    /// A page opened from another app: shown as it is, with Back, Forward and Open in Peek.
+    convenience init(url: URL) {
+        self.init(query: url.host.map(History.displayHost) ?? url.absoluteString, ask: false, url: url)
+    }
+
+    init(query: String, ask: Bool, url: URL? = nil) {
         self.query = query
         panel = ResultPanel(contentRect: NSRect(x: 0, y: 0, width: 525, height: 742),
                             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -59,7 +64,7 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
             let tab = Tab()
             self.tab = tab
             body = tab.webView
-            if let url = Suggestions.looksLikeAddress(query) ?? WebSearch(query).url { tab.load(url) }
+            if let url = url ?? Suggestions.looksLikeAddress(query) ?? WebSearch(query).url { tab.load(url) }
             observe(tab.webView)
         }
         chrome.install(body, showsNavigation: !ask)
@@ -132,6 +137,13 @@ final class QuickPeekResult: NSObject, NSWindowDelegate {
     }
 
     // MARK: Presentation
+
+    /// Shows the result on the screen with the pointer (for links handed over by other apps).
+    func show() {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+        show(below: screen?.frame ?? .zero)
+    }
 
     func show(below barFrame: NSRect) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(barFrame) }) ?? NSScreen.main else { return }

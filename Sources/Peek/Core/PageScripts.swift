@@ -176,6 +176,47 @@ enum PageScripts {
     })()
     """
 
+    /// Little Peek: Space held while clicking a link sends the link to Peek instead of following it.
+    /// Space over a link is held back from scrolling; a quick tap still scrolls, as Space does elsewhere.
+    static let littlePeek = """
+    (() => {
+      if (window.__peekLittle) return;
+      window.__peekLittle = true;
+      let held = false, used = false, downAt = 0, hovered = null;
+      const link = (t) => (t && t.closest) ? t.closest('a[href]') : null;
+      const editable = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+      document.addEventListener('mouseover', (e) => { hovered = link(e.target); }, true);
+      addEventListener('keydown', (e) => {
+        if (e.key !== ' ' || e.metaKey || e.ctrlKey || e.altKey || editable(document.activeElement)) return;
+        if (!held && !hovered) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!held) { held = true; used = false; downAt = Date.now(); }
+      }, true);
+      addEventListener('keyup', (e) => {
+        if (e.key !== ' ' || !held) return;
+        held = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!used && Date.now() - downAt < 250) {
+          scrollBy({ top: (e.shiftKey ? -1 : 1) * innerHeight * 0.85, behavior: 'smooth' });
+        }
+      }, true);
+      addEventListener('blur', () => { held = false; });
+      const intercept = (e) => {
+        if (!held || e.button !== 0) return;
+        const a = link(e.target);
+        if (!a || !/^https?:/i.test(a.href)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.type !== 'click') return;
+        used = true;
+        try { webkit.messageHandlers.peekLittle.postMessage(a.href); } catch (_) {}
+      };
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) addEventListener(t, intercept, true);
+    })()
+    """
+
     /// Reports whether the page plays sound, and mutes or unmutes its audio and video on request.
     static let audio = """
     (() => {

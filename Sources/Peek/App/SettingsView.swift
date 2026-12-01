@@ -1,44 +1,96 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The Settings page, shown in a tab: rounded groups of rows, a label on the left and a control on
-/// the right, with an explanation under the group when one helps.
+/// The Settings page, shown in a tab. A centered navigation at the top picks a section (General,
+/// Browsing, Privacy, AI); each section is a readable column of cards, a label on the left and one of
+/// Peek's own controls on the right, with a short explanation under a card when one helps.
 final class SettingsView: NSView {
+    enum Page: Int, CaseIterable {
+        case general, browsing, privacy, ai, profile
+        /// The sections in nav order. Peek leads with Profile and its ticket; Peek Legacy has no Profile.
+        static var shown: [Page] { Edition.isLegacy ? [.general, .browsing, .privacy, .ai] : [.profile, .general, .browsing, .privacy, .ai] }
+        var item: SettingsNav.Item {
+            switch self {
+            case .profile: .init(title: "Profile", icon: .ticket)
+            case .general: .init(title: "General", icon: .settings)
+            case .browsing: .init(title: "Browsing", icon: .tab)
+            case .privacy: .init(title: "Privacy", icon: .shieldOn)
+            case .ai: .init(title: "AI", icon: .sparkles)
+            }
+        }
+    }
+
+    /// The section shown last, so Settings reopens where it was left.
+    private static var lastPage: Page = .general
+
     private let scroll = NSScrollView()
-    private let chatgptStatus = NSTextField(labelWithString: "")
-    private let chatgptButton = NSButton(title: "Connect…", target: nil, action: nil)
-    private let modelPopup = NSPopUpButton()
-    private let modelStatus = NSTextField(labelWithString: "")
-    private let modelRefreshButton = NSButton(title: "Refresh", target: nil, action: nil)
+    private let content = FlippedView()
+    private let nav = SettingsNav(Page.shown.map(\.item))
+    private var pages: [Page: NSView] = [:]
+    private var page: Page = SettingsView.lastPage
+
+    // Profile
+    private let ticket = TicketView()
+    private let ticketName = NSTextField(string: "")
+    private let ticketStats = PeekSwitch("Print stats on ticket")
+    private let ticketTilt = PeekSwitch("Tilt with pointer")
+    private let saveTicket = PeekButton("Save Image…")
+
+    // General
+    private let theme = PeekSegments(["System", "Light", "Dark"], accessibility: "Appearance")
+    private let themeValues = ["system", "light", "dark"]
+    private let newTabButton = PeekSegments(["Right edge", "After tabs"], accessibility: "New tab button")
+    private let defaultStatus = Detail()
+    private let defaultButton = PeekButton("Make Default", style: .primary)
+    private let search = PeekMenuButton("Search engine")
+    private let startingTab = PeekMenuButton("Starting tab", options: Prefs.StartingTab.allCases.map(\.title))
+    private let startingTabPage = Detail()
+    private let chooseStartingTab = PeekButton("Choose Open Tab…")
+    private lazy var startupCard = Card([
+        Row("Starting tab", detail: "Which tab to show when Peek launches", trailing: startingTab),
+        Row("Custom tab", detailView: startingTabPage, trailing: chooseStartingTab),
+    ])
+
+    // Browsing
+    private let sleep = PeekMenuButton("Put inactive tabs to sleep")
+    private let clean = PeekMenuButton("Close unpinned tabs")
+    private let quickPeekShortcut = PeekMenuButton("Quick Peek shortcut")
+    private let quickPeekStatus = Detail()
+    private let linksInQuickPeek = PeekSwitch("Open links from other apps in Quick Peek")
+
+    // Privacy
+    private let blocker = PeekSwitch("Block ads and trackers")
+    private let blockerStatus = Detail()
+    private let updateLists = PeekButton("Update Now")
+    private let allowlistLabel = Detail()
+    private let resetAllowlist = PeekButton("Reset")
+    private let permissionStatus = Detail()
+    private let resetPermissions = PeekButton("Reset…")
+    private let manageData = PeekButton("Manage…")
+    private var websiteData: WebsiteDataWindow?
+
+    // AI
+    private let aiSwitch = PeekSwitch("AI features")
+    private let chatgptStatus = Detail()
+    private let chatgptButton = PeekButton("Connect…", style: .primary)
+    private let model = PeekMenuButton("Model")
+    private let modelStatus = Detail()
+    private let modelRefresh = PeekButton("Refresh")
+    private let webSearch = PeekSwitch("Search the web when answering")
+    private let summarize = PeekSwitch("Summarize pages automatically")
+    private let agentsSwitch = PeekSwitch("Show agents in the toolbar")
+    private let mcpSwitch = PeekSwitch("Let agents use Peek")
+    private let mcpStatus = Detail()
+    private let scriptsSwitch = PeekSwitch("Let agents run scripts on pages")
+    private let copyCommand = PeekButton("Copy Command")
+    /// Everything on the AI page except the master switch: shown only while AI is on.
+    private var aiDetails: [NSView] = []
     private var modelTask: Task<Void, Never>?
     private var modelError: String?
     private var didRequestModels = false
-    private let cleanPopup = NSPopUpButton()
-    private let sleepPopup = NSPopUpButton()
-    private let littlePeekSwitch = NSSwitch()
-    private let quickPeekPopup = NSPopUpButton()
-    private let quickPeekStatus = NSTextField(wrappingLabelWithString: "")
-    private let summarizeSwitch = NSSwitch()
-    private let newTabButtonPopup = NSPopUpButton()
-    private let searchPopup = NSPopUpButton()
-    private let themeControl = NSSegmentedControl(labels: ["System", "Light", "Dark"], trackingMode: .selectOne,
-                                                  target: nil, action: nil)
-    private let themeValues = ["system", "light", "dark"]
-    private let defaultStatus = NSTextField(labelWithString: "")
-    private let defaultButton = NSButton(title: "Make Default", target: nil, action: nil)
-    private let blockerSwitch = NSSwitch()
-    private let webSearchSwitch = NSSwitch()
-    private let blockerStatus = NSTextField(wrappingLabelWithString: "")
-    private let updateButton = NSButton(title: "Update Now", target: nil, action: nil)
-    private let allowlistLabel = NSTextField(labelWithString: "")
-    private let clearAllowlist = NSButton(title: "Reset", target: nil, action: nil)
-    private let permissionStatus = NSTextField(labelWithString: "")
-    private let resetPermissions = NSButton(title: "Reset…", target: nil, action: nil)
-    private var websiteData: WebsiteDataWindow?
 
     private let sleepOptions = [("Never", 0), ("After 5 minutes", 5), ("After 15 minutes", 15),
                                 ("After 30 minutes", 30), ("After 1 hour", 60)]
-
     private let cleanOptions: [(String, Int)] = [("Never", 0), ("After 1 hour", 1), ("After 6 hours", 6),
                                                  ("After 12 hours", 12), ("After 1 day", 24), ("After 1 week", 168)]
     private let searchOptions: [(String, String)] = [
@@ -53,16 +105,19 @@ final class SettingsView: NSView {
         wantsLayer = true
         build()
         updateColors()
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshBlocker), name: .blockerListsDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshBlocker), name: .blockerStatusDidChange, object: nil)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(refreshBlocker), name: .blockerListsDidChange, object: nil)
+        center.addObserver(self, selector: #selector(refreshBlocker), name: .blockerStatusDidChange, object: nil)
+        center.addObserver(self, selector: #selector(refreshDefaultBrowser), name: NSApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(refreshControls), name: .agentsDidChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // MARK: Layout
-
     private func updateColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = Chrome.page.cgColor }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = Chrome.page.cgColor
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() { updateColors() }
@@ -73,248 +128,493 @@ final class SettingsView: NSView {
         guard window != nil else { didRequestModels = false; return }
         refreshDefaultBrowser()
         refreshChatGPT()
-        if !didRequestModels { loadModels() }
+        if !didRequestModels && Prefs.aiEnabled { loadModels() }
         refreshBlocker()
         refreshControls()
     }
 
+    // MARK: Layout
+
     private func build() {
-        let content = FlippedView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 76, left: 0, bottom: 0, right: 0)
         scroll.documentView = content
         content.translatesAutoresizingMaskIntoConstraints = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
+        for v in [scroll, nav] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             content.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            // The navigation floats at the top, centered; the cards scroll beneath it.
+            nav.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            nav.centerXAnchor.constraint(equalTo: centerXAnchor),
         ])
-        let title = NSTextField(labelWithString: "Settings")
-        title.font = .systemFont(ofSize: 26, weight: .semibold)
-        title.setAccessibilityRole(.staticText)
+        nav.onSelect = { [weak self] index in self?.show(Page.shown.indices.contains(index) ? Page.shown[index] : .general, animated: true) }
 
-        // Ask & Chat
-        chatgptButton.target = self
-        chatgptButton.action = #selector(toggleChatGPT)
-        chatgptButton.bezelStyle = .push
-        chatgptStatus.font = .systemFont(ofSize: 12)
-        chatgptStatus.textColor = .secondaryLabelColor
-        chatgptStatus.lineBreakMode = .byTruncatingTail
-        chatgptStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        modelPopup.target = self
-        modelPopup.action = #selector(modelChanged(_:))
-        modelPopup.autoenablesItems = false
-        modelRefreshButton.target = self
-        modelRefreshButton.action = #selector(loadModels)
-        modelRefreshButton.bezelStyle = .push
-        let modelControls = NSStackView(views: [modelPopup, modelRefreshButton])
-        let modelTitle = NSTextField(labelWithString: "Model")
-        modelStatus.font = .systemFont(ofSize: 11.5)
-        modelStatus.textColor = .secondaryLabelColor
-        modelStatus.lineBreakMode = .byTruncatingTail
-        modelStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let modelText = NSStackView(views: [modelTitle, modelStatus])
-        modelText.orientation = .vertical
-        modelText.alignment = .leading
-        modelText.spacing = 2
-        let accountTitle = NSTextField(labelWithString: "ChatGPT account")
-        accountTitle.font = .systemFont(ofSize: 13)
-        let accountText = NSStackView(views: [accountTitle, chatgptStatus])
-        accountText.orientation = .vertical
-        accountText.alignment = .leading
-        accountText.spacing = 2
-        let logo = NSImageView(image: HugeIcon.sparkles.image(size: 18, stroke: 1.7))
-        logo.contentTintColor = .white
-        let logoTile = NSView()
-        logoTile.wantsLayer = true
-        logoTile.layer?.cornerRadius = 8
-        logoTile.layer?.backgroundColor = NSColor.black.cgColor
-        logo.translatesAutoresizingMaskIntoConstraints = false
-        logoTile.addSubview(logo)
-        NSLayoutConstraint.activate([
-            logoTile.widthAnchor.constraint(equalToConstant: 32), logoTile.heightAnchor.constraint(equalToConstant: 32),
-            logo.centerXAnchor.constraint(equalTo: logoTile.centerXAnchor), logo.centerYAnchor.constraint(equalTo: logoTile.centerYAnchor),
-        ])
-        let account = NSStackView(views: [logoTile, accountText])
-        account.spacing = 10
-        webSearchSwitch.state = Prefs.webSearchEnabled ? .on : .off
-        webSearchSwitch.target = self
-        webSearchSwitch.action = #selector(webSearchChanged)
-        webSearchSwitch.setAccessibilityLabel("Search the web when answering")
-        summarizeSwitch.target = self
-        summarizeSwitch.action = #selector(summarizeChanged)
-        summarizeSwitch.setAccessibilityLabel("Summarize pages automatically")
-        let ai = Self.group([Self.row(leading: account, trailing: chatgptButton),
-                             Self.row(leading: modelText, trailing: modelControls),
-                             Self.row("Search the web when answering", webSearchSwitch),
-                             Self.row("Summarize pages automatically", summarizeSwitch)])
-        let aiNote = Self.note("Ask and Chat run on your ChatGPT plan. Auto-summary sends page text when the Chat panel is open.")
-
-        // Browsing
-        searchPopup.addItems(withTitles: searchOptions.map(\.0))
-        searchPopup.selectItem(at: searchOptions.firstIndex { $0.1 == Prefs.searchTemplate } ?? 0)
-        searchPopup.target = self
-        searchPopup.action = #selector(searchChanged)
-        cleanPopup.addItems(withTitles: cleanOptions.map(\.0))
-        cleanPopup.selectItem(at: cleanOptions.firstIndex { $0.1 == Prefs.autoCleanHours } ?? 3)
-        cleanPopup.target = self
-        cleanPopup.action = #selector(cleanChanged)
-        sleepPopup.addItems(withTitles: sleepOptions.map(\.0))
-        sleepPopup.target = self
-        sleepPopup.action = #selector(sleepChanged)
-        sleepPopup.setAccessibilityLabel("Put inactive tabs to sleep")
-        littlePeekSwitch.target = self
-        littlePeekSwitch.action = #selector(littlePeekChanged)
-        littlePeekSwitch.setAccessibilityLabel("Open external links in Little Peek")
-        quickPeekPopup.addItems(withTitles: QuickPeek.shortcuts.map(\.title))
-        quickPeekPopup.target = self
-        quickPeekPopup.action = #selector(quickPeekChanged)
-        quickPeekPopup.setAccessibilityLabel("Quick Peek shortcut")
-        quickPeekStatus.font = .systemFont(ofSize: 11.5)
-        quickPeekStatus.textColor = .secondaryLabelColor
-        let quickPeekText = NSStackView(views: [NSTextField(labelWithString: "Quick Peek shortcut"), quickPeekStatus])
-        quickPeekText.orientation = .vertical
-        quickPeekText.alignment = .leading
-        quickPeekText.spacing = 2
-        newTabButtonPopup.addItems(withTitles: ["At the right edge", "After the tabs"])
-        newTabButtonPopup.selectItem(at: Prefs.newTabButtonAfterTabs ? 1 : 0)
-        newTabButtonPopup.target = self
-        newTabButtonPopup.action = #selector(newTabButtonChanged)
-        newTabButtonPopup.setAccessibilityLabel("New tab button")
-        themeControl.selectedSegment = themeValues.firstIndex(of: Prefs.theme) ?? 0
-        themeControl.target = self
-        themeControl.action = #selector(themeChanged)
-        themeControl.setAccessibilityLabel("Appearance")
-        defaultButton.target = self
-        defaultButton.action = #selector(makeDefault)
-        defaultButton.bezelStyle = .push
-        defaultStatus.font = .systemFont(ofSize: 12)
-        defaultStatus.textColor = .secondaryLabelColor
-        let defaultTitle = NSTextField(labelWithString: "Default browser")
-        defaultTitle.font = .systemFont(ofSize: 13)
-        let defaultText = NSStackView(views: [defaultTitle, defaultStatus])
-        defaultText.orientation = .vertical
-        defaultText.alignment = .leading
-        defaultText.spacing = 2
-        let appearance = Self.group([Self.row("Appearance", themeControl),
-                                     Self.row("New tab button", newTabButtonPopup),
-                                     Self.row(leading: defaultText, trailing: defaultButton),
-                                     Self.row("Open external links in Little Peek", littlePeekSwitch),
-                                     Self.row(leading: quickPeekText, trailing: quickPeekPopup)])
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshDefaultBrowser),
-                                               name: NSApplication.didBecomeActiveNotification, object: nil)
-        let browsing = Self.group([Self.row("Search engine", searchPopup),
-                                   Self.row("Put inactive tabs to sleep", sleepPopup),
-                                   Self.row("Close unpinned tabs", cleanPopup)])
-        let browsingNote = Self.note("Sleeping tabs reload when selected and restore their scroll position. Their back and forward history is cleared.")
-
-        // Privacy
-        blockerSwitch.state = Prefs.blockerEnabled ? .on : .off
-        blockerSwitch.target = self
-        blockerSwitch.action = #selector(blockerChanged)
-        updateButton.target = self
-        updateButton.action = #selector(updateLists)
-        updateButton.bezelStyle = .push
-        clearAllowlist.target = self
-        clearAllowlist.action = #selector(resetAllowlist)
-        clearAllowlist.bezelStyle = .push
-        blockerStatus.font = .systemFont(ofSize: 12)
-        blockerStatus.textColor = .secondaryLabelColor
-        blockerStatus.preferredMaxLayoutWidth = 320
-        allowlistLabel.font = .systemFont(ofSize: 13)
-        let filtersTitle = NSTextField(labelWithString: "Filter lists")
-        filtersTitle.font = .systemFont(ofSize: 13)
-        let filtersText = NSStackView(views: [filtersTitle, blockerStatus])
-        filtersText.orientation = .vertical
-        filtersText.alignment = .leading
-        filtersText.spacing = 2
-        resetPermissions.target = self
-        resetPermissions.action = #selector(resetSitePermissions)
-        resetPermissions.bezelStyle = .push
-        permissionStatus.font = .systemFont(ofSize: 12)
-        permissionStatus.textColor = .secondaryLabelColor
-        let permissionsText = NSStackView(views: [NSTextField(labelWithString: "Camera and microphone"), permissionStatus])
-        permissionsText.orientation = .vertical
-        permissionsText.alignment = .leading
-        permissionsText.spacing = 2
-        let manageData = NSButton(title: "Manage…", target: self, action: #selector(manageWebsiteData))
-        manageData.bezelStyle = .push
-        let privacy = Self.group([
-            Self.row("Block ads and trackers", blockerSwitch),
-            Self.row(leading: filtersText, trailing: updateButton),
-            Self.row(leading: allowlistLabel, trailing: clearAllowlist),
-            Self.row(leading: permissionsText, trailing: resetPermissions),
-            Self.row("Website data", manageData),
-        ])
-        let privacyNote = Self.note("Uses uBlock Origin's lists: uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list. Turn the blocker off for one site with the shield in the toolbar.")
-
-        let stack = NSStackView(views: [
-            Self.padded(title),
-            Self.header("General"), appearance,
-            Self.header("Ask & Chat"), ai, aiNote,
-            Self.header("Browsing"), browsing, browsingNote,
-            Self.header("Privacy"), privacy, privacyNote,
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        for n in [aiNote, browsingNote] { stack.setCustomSpacing(24, after: n) }
-        stack.setCustomSpacing(20, after: stack.arrangedSubviews[0])
-        stack.setCustomSpacing(24, after: appearance)
-
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            // A centered, readable column, like the answer pages.
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 40),
-            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            stack.widthAnchor.constraint(equalToConstant: 600).withPriority(.preferred),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -48),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -40),
-        ])
-        for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        configureControls()
+        pages = [.general: generalPage(), .browsing: browsingPage(), .privacy: privacyPage(), .ai: aiPage()]
+        if !Edition.isLegacy { pages[.profile] = profilePage() }
+        for (_, view) in pages {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: content.topAnchor, constant: view === pages[.profile] ? 34 : 20),
+                view.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                view.widthAnchor.constraint(equalToConstant: view === pages[.profile] ? 760 : 580).withPriority(.preferred),
+                view.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -48),
+            ])
+        }
+        show(page, animated: false)
         refreshChatGPT()
         refreshBlocker()
         refreshControls()
     }
 
-    private func refreshControls() {
-        sleepPopup.selectItem(at: sleepOptions.firstIndex { $0.1 == Prefs.sleepMinutes } ?? 2)
-        littlePeekSwitch.state = Prefs.littlePeek ? .on : .off
-        summarizeSwitch.state = Prefs.summarizeOnOpen ? .on : .off
-        quickPeekPopup.selectItem(at: QuickPeek.shortcuts.firstIndex { $0.id == Prefs.quickPeekShortcut } ?? 0)
-        quickPeekStatus.stringValue = QuickPeek.shared.registrationFailed ? "This shortcut is unavailable. Choose another." : ""
-        quickPeekStatus.isHidden = quickPeekStatus.stringValue.isEmpty
+    private var pageBottom: NSLayoutConstraint?
+
+    private func show(_ next: Page, animated: Bool) {
+        let previous = pages[page]
+        page = next
+        Self.lastPage = next
+        nav.select(Page.shown.firstIndex(of: next) ?? 0, animated: false)
+        guard let view = pages[next] else { return }
+        pageBottom?.isActive = false
+        pageBottom = content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 48)
+        pageBottom?.isActive = true
+        for (key, v) in pages { v.isHidden = key != next }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        if animated, previous !== view { BrowserMotion.fadeIn(view, from: 0, offset: -6) }
+    }
+
+    // MARK: Pages
+
+    private func generalPage() -> NSView {
+        column([
+            section("Look", [
+                Row("Appearance", trailing: theme),
+                Row("New tab button", detail: "Where the + sits in the tab bar", trailing: newTabButton),
+            ]),
+            section("Defaults", [
+                Row("Default browser", detailView: defaultStatus, trailing: defaultButton),
+                Row("Search engine", trailing: search),
+            ]),
+            section("Startup", card: startupCard),
+        ])
+    }
+
+    private func profilePage() -> NSView {
+        ticketName.stringValue = Prefs.ticketName
+        ticketName.placeholderString = NSFullUserName()
+        ticketName.font = .systemFont(ofSize: 13)
+        ticketName.bezelStyle = .roundedBezel
+        ticketName.translatesAutoresizingMaskIntoConstraints = false
+        ticketName.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        ticketName.target = self
+        ticketName.action = #selector(ticketNameChanged)
+        NotificationCenter.default.addObserver(self, selector: #selector(ticketNameChanged), name: NSControl.textDidChangeNotification, object: ticketName)
+        ticketStats.isOn = Prefs.ticketStats
+        ticketStats.onChange = { [weak self] on in Prefs.ticketStats = on; self?.ticket.reload() }
+        ticketTilt.isOn = Prefs.ticketTilt
+        ticketTilt.onChange = { on in Prefs.ticketTilt = on }
+        saveTicket.onPress = { [weak self] in self?.saveTicketImage() }
+
+        // The ticket on the left, its options beside it, both starting at the card's top edge.
+        let options = column([
+            section("Ticket", [
+                Row("Name on ticket", detail: "Only shown here", trailing: ticketName),
+                Row("Print stats on ticket", detail: "Counted on this Mac. Nothing leaves Peek.", trailing: ticketStats),
+                Row("Tilt with pointer", trailing: ticketTilt),
+                Row("Ticket image", detail: "PNG, for sharing", trailing: saveTicket),
+            ]),
+        ])
+        let page = NSView()
+        for v in [ticket, options] { v.translatesAutoresizingMaskIntoConstraints = false; page.addSubview(v) }
+        NSLayoutConstraint.activate([
+            // The ticket view keeps a margin for its tilt: pull it out so the card itself meets the column's edge.
+            ticket.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: -TicketView.margin),
+            ticket.topAnchor.constraint(equalTo: page.topAnchor, constant: -TicketView.margin),
+            ticket.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: TicketView.margin),
+            options.leadingAnchor.constraint(equalTo: ticket.trailingAnchor, constant: 12),
+            options.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            options.topAnchor.constraint(equalTo: page.topAnchor),
+            options.bottomAnchor.constraint(lessThanOrEqualTo: page.bottomAnchor),
+        ])
+        return page
+    }
+
+    @objc private func ticketNameChanged() {
+        Prefs.ticketName = ticketName.stringValue.trimmingCharacters(in: .whitespaces)
+        ticket.reload()
+    }
+
+    private func saveTicketImage() {
+        guard let data = ticket.pngData(), let window else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Peek pass.png"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            try? data.write(to: url)
+        }
+    }
+
+    private func browsingPage() -> NSView {
+        column([
+            section("Tabs", [
+                Row("Put inactive tabs to sleep", trailing: sleep),
+                Row("Close unpinned tabs", trailing: clean),
+            ], note: "Sleeping tabs reload when selected and restore their scroll position. Their back and forward history is cleared."),
+            section("Quick Peek and Little Peek", [
+                Row("Quick Peek shortcut", detailView: quickPeekStatus, trailing: quickPeekShortcut),
+                Row("Open links from other apps in Quick Peek", detail: "⌘O moves the page into a tab", trailing: linksInQuickPeek),
+            ], note: "Little Peek: hold Space and click a link to look at it in a floating card. ⌘↩ keeps it in a new tab, ⇧⌘↩ opens it here."),
+        ])
+    }
+
+    private func privacyPage() -> NSView {
+        column([
+            section("Blocker", [
+                Row("Block ads and trackers", trailing: blocker),
+                Row("Filter lists", detailView: blockerStatus, trailing: updateLists),
+                Row("Sites without blocking", detailView: allowlistLabel, trailing: resetAllowlist),
+            ], note: "Uses uBlock Origin's lists: uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list. Turn the blocker off for one site with the shield in the toolbar."),
+            section("Site data", [
+                Row("Camera and microphone", detailView: permissionStatus, trailing: resetPermissions),
+                Row("Website data", detail: "Cookies and storage, by site", trailing: manageData),
+            ]),
+        ])
+    }
+
+    private func aiPage() -> NSView {
+        let master = section(nil, [
+            Row("AI features", detail: "Chat, Ask, Write with Chat, Peek MCP and agents", trailing: aiSwitch, icon: .sparkles),
+        ], note: "Off, Peek is a plain browser: AI controls, menus and shortcuts disappear, and nothing AI-related runs or listens in the background.")
+
+        let chat = section("Ask & Chat", [
+            Row("ChatGPT account", detailView: chatgptStatus, trailing: chatgptButton),
+            Row("Model", detailView: modelStatus, trailing: Self.pair(model, modelRefresh)),
+            Row("Search the web when answering", trailing: webSearch),
+            Row("Summarize pages automatically", detail: "When the Chat panel is open", trailing: summarize),
+        ], note: "Ask and Chat run on your ChatGPT plan. Auto-summary sends page text when the Chat panel is open.")
+        let agents = section("Agents", [
+            Row("Show agents in the toolbar", detail: "Claude Code and Codex sessions on this Mac", trailing: agentsSwitch),
+            Row("Let agents use Peek (MCP)", detailView: mcpStatus, trailing: mcpSwitch),
+            Row("Let agents run scripts on pages", detail: "Lets them click and fill in forms for you", trailing: scriptsSwitch),
+            Row("Add Peek to Claude Code", detail: "Other agents: run Peek with --mcp", trailing: copyCommand),
+        ], note: "Agents see your open tabs and can read, open and close them. Private windows are never shared. Peek listens only on this Mac and asks for a key that only your account can read.")
+        aiDetails = [chat, agents]
+        return column([master, chat, agents])
+    }
+
+    private func column(_ sections: [NSView]) -> NSView {
+        let stack = NSStackView(views: sections)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 28
+        for v in sections { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        return stack
+    }
+
+    /// A section: an optional small header, a rounded card of rows, an optional note under it.
+    private func section(_ title: String?, _ rows: [Row], note: String? = nil) -> NSView {
+        section(title, card: Card(rows), note: note)
+    }
+
+    private func section(_ title: String?, card: Card, note: String? = nil) -> NSView {
+        var views: [NSView] = []
+        if let title {
+            let header = NSTextField(labelWithString: title)
+            header.font = .systemFont(ofSize: 12, weight: .semibold)
+            header.textColor = .secondaryLabelColor
+            // A small brutalist touch: mono uppercase section labels (not in Peek Legacy).
+            if !Edition.isLegacy { header.attributedStringValue = Look.label(title, size: 10, color: .secondaryLabelColor, weight: .semibold) }
+            views.append(Self.indented(header))
+        }
+        views.append(card)
+        if let note {
+            let text = NSTextField(wrappingLabelWithString: note)
+            text.font = .systemFont(ofSize: 11.5)
+            text.textColor = .secondaryLabelColor
+            text.preferredMaxLayoutWidth = 540
+            views.append(Self.indented(text))
+        }
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.setCustomSpacing(9, after: card)
+        for v in views { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        return stack
+    }
+
+    private static func indented(_ view: NSView) -> NSView {
+        let box = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            view.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -14),
+            view.topAnchor.constraint(equalTo: box.topAnchor), view.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        return box
+    }
+
+    private static func pair(_ a: NSView, _ b: NSView) -> NSView {
+        let s = NSStackView(views: [a, b])
+        s.spacing = 6
+        return s
+    }
+
+    // MARK: Controls
+
+    private func configureControls() {
+        theme.onSelect = { [weak self] i in guard let self else { return }; Prefs.theme = self.themeValues[i] }
+        newTabButton.onSelect = { i in
+            Prefs.newTabButtonAfterTabs = i == 1
+            for window in AppDelegate.shared.windows { window.strip.needsLayout = true }
+        }
+        defaultButton.onPress = { [weak self] in self?.makeDefault() }
+        search.options = searchOptions.map { .init(title: $0.0) }
+        search.onSelect = { [weak self] i in guard let self else { return }; Prefs.searchTemplate = self.searchOptions[i].1 }
+        startingTab.onSelect = { [weak self] index in
+            Prefs.startingTab = Prefs.StartingTab.allCases[index]
+            self?.refreshStartingTab()
+        }
+        chooseStartingTab.onPress = { [weak self] in self?.showStartingTabChoices() }
+
+        sleep.options = sleepOptions.map { .init(title: $0.0) }
+        sleep.onSelect = { [weak self] i in guard let self else { return }; Prefs.sleepMinutes = self.sleepOptions[i].1 }
+        clean.options = cleanOptions.map { .init(title: $0.0) }
+        clean.onSelect = { [weak self] i in guard let self else { return }; Prefs.autoCleanHours = self.cleanOptions[i].1 }
+        quickPeekShortcut.options = QuickPeek.shortcuts.map { .init(title: $0.title) }
+        quickPeekShortcut.onSelect = { [weak self] i in
+            Prefs.quickPeekShortcut = QuickPeek.shortcuts[i].id
+            QuickPeek.shared.registerHotKey()
+            self?.refreshControls()
+        }
+        linksInQuickPeek.onChange = { Prefs.linksInQuickPeek = $0 }
+
+        blocker.onChange = { on in
+            Prefs.blockerEnabled = on
+            ContentBlocker.shared.start()
+            ContentBlocker.shared.reapplyAll()
+            NotificationCenter.default.post(name: .blockerStatusDidChange, object: nil)
+        }
+        updateLists.onPress = { [weak self] in
+            ContentBlocker.shared.update(force: true)
+            self?.refreshBlocker()
+        }
+        resetAllowlist.onPress = {
+            Prefs.blockerAllowlist = []
+            ContentBlocker.shared.reapplyAll()
+            NotificationCenter.default.post(name: .blockerStatusDidChange, object: nil)
+        }
+        resetPermissions.onPress = { [weak self] in self?.resetSitePermissions() }
+        manageData.onPress = { [weak self] in self?.manageWebsiteData() }
+
+        aiSwitch.onChange = { [weak self] on in
+            Prefs.aiEnabled = on
+            guard let self else { return }
+            if on && !self.didRequestModels { self.loadModels() }
+            self.refreshControls()
+        }
+        chatgptButton.onPress = { [weak self] in self?.toggleChatGPT() }
+        model.onSelect = { i in
+            let models = ChatGPTAccount.shared.cachedModels
+            if models.indices.contains(i) { ChatGPTAccount.shared.model = models[i].slug }
+        }
+        modelRefresh.onPress = { [weak self] in self?.loadModels() }
+        webSearch.onChange = { Prefs.webSearchEnabled = $0 }
+        summarize.onChange = { Prefs.summarizeOnOpen = $0 }
+        agentsSwitch.onChange = { [weak self] in Prefs.showAgents = $0; self?.refreshControls() }
+        mcpSwitch.onChange = { [weak self] on in
+            Prefs.mcpEnabled = on
+            self?.refreshControls()
+            // The listener comes up a moment later.
+            Task { [weak self] in try? await Task.sleep(for: .milliseconds(400)); self?.refreshControls() }
+        }
+        scriptsSwitch.onChange = { [weak self] in Prefs.mcpAllowScripts = $0; self?.refreshControls() }
+        copyCommand.onPress = { [weak self] in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(PeekMCP.setupCommand, forType: .string)
+            self?.copyCommand.text = "Copied"
+            Task { [weak self] in try? await Task.sleep(for: .seconds(1.6)); self?.copyCommand.text = "Copy Command" }
+        }
+    }
+
+    @objc private func refreshControls() {
+        theme.select(themeValues.firstIndex(of: Prefs.theme) ?? 0)
+        newTabButton.select(Prefs.newTabButtonAfterTabs ? 1 : 0)
+        search.select(searchOptions.firstIndex { $0.1 == Prefs.searchTemplate } ?? 0)
+        refreshStartingTab()
+        sleep.select(sleepOptions.firstIndex { $0.1 == Prefs.sleepMinutes } ?? 2)
+        clean.select(cleanOptions.firstIndex { $0.1 == Prefs.autoCleanHours } ?? 3)
+        quickPeekShortcut.select(QuickPeek.shortcuts.firstIndex { $0.id == Prefs.quickPeekShortcut } ?? 0)
+        quickPeekStatus.show(QuickPeek.shared.registrationFailed ? "This shortcut is unavailable. Choose another." : nil)
+        linksInQuickPeek.isOn = Prefs.linksInQuickPeek
+        blocker.isOn = Prefs.blockerEnabled
         let count = SitePermissions.siteCount
-        permissionStatus.stringValue = count == 0 ? "No saved answers" : "Saved answers for \(count) \(count == 1 ? "site" : "sites")"
+        permissionStatus.show(count == 0 ? "No saved answers" : "Saved answers for \(count) \(count == 1 ? "site" : "sites")")
         resetPermissions.isEnabled = count > 0
+
+        aiSwitch.isOn = Prefs.aiEnabled
+        aiDetails.forEach { $0.isHidden = !Prefs.aiEnabled }
+        webSearch.isOn = Prefs.webSearchEnabled
+        summarize.isOn = Prefs.summarizeOnOpen
+        agentsSwitch.isOn = Prefs.showAgents
+        mcpSwitch.isOn = Prefs.mcpEnabled
+        scriptsSwitch.isOn = Prefs.mcpAllowScripts
+        scriptsSwitch.isEnabled = Prefs.mcpEnabled
+        copyCommand.isEnabled = Prefs.mcpEnabled
+        let clients = PeekMCP.shared.clientNames
+        mcpStatus.show(!Prefs.mcpEnabled ? "Off"
+            : PeekMCP.shared.port.map { port in
+                clients.isEmpty ? "Listening on this Mac (port \(port))" : "Connected: " + clients.joined(separator: ", ")
+            } ?? "Starting…")
     }
 
-    @objc private func sleepChanged() {
-        guard sleepOptions.indices.contains(sleepPopup.indexOfSelectedItem) else { return }
-        Prefs.sleepMinutes = sleepOptions[sleepPopup.indexOfSelectedItem].1
+    private func refreshStartingTab() {
+        startingTab.select(Prefs.StartingTab.allCases.firstIndex(of: Prefs.startingTab) ?? 0)
+        startupCard.setLastRowVisible(Prefs.startingTab == .custom)
+        startingTabPage.show(Prefs.startingTabURL?.absoluteString ?? "Choose a page from your open tabs.")
     }
 
-    @objc private func littlePeekChanged() { Prefs.littlePeek = littlePeekSwitch.state == .on }
-    @objc private func newTabButtonChanged() {
-        Prefs.newTabButtonAfterTabs = newTabButtonPopup.indexOfSelectedItem == 1
-        for window in AppDelegate.shared.windows { window.strip.needsLayout = true }
+    private func showStartingTabChoices() {
+        let menu = NSMenu()
+        var seen: Set<URL> = []
+        for tab in AppDelegate.shared.tabsForSuggestions(from: nil) where !tab.isPeekPage && !tab.isBlank {
+            guard let url = tab.url, seen.insert(url).inserted else { continue }
+            let title = tab.title.isEmpty ? url.absoluteString : tab.title
+            let item = menu.addItem(withTitle: String(title.prefix(80)), action: #selector(saveStartingTab(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.toolTip = url.absoluteString
+            item.state = url == Prefs.startingTabURL ? .on : .off
+        }
+        if menu.items.isEmpty {
+            menu.autoenablesItems = false
+            menu.addItem(withTitle: "No open web pages", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: chooseStartingTab.bounds.height + 4), in: chooseStartingTab)
     }
-    @objc private func summarizeChanged() { Prefs.summarizeOnOpen = summarizeSwitch.state == .on }
 
-    @objc private func quickPeekChanged() {
-        guard QuickPeek.shortcuts.indices.contains(quickPeekPopup.indexOfSelectedItem) else { return }
-        Prefs.quickPeekShortcut = QuickPeek.shortcuts[quickPeekPopup.indexOfSelectedItem].id
-        QuickPeek.shared.registerHotKey()
-        refreshControls()
+    @objc private func saveStartingTab(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        Prefs.startingTabURL = url
+        Prefs.startingTab = .custom
+        refreshStartingTab()
     }
 
-    @objc private func resetSitePermissions() {
+    // MARK: ChatGPT
+
+    private func refreshChatGPT() {
+        let acct = ChatGPTAccount.shared
+        let connected = acct.isConnected
+        chatgptButton.text = connected ? "Disconnect" : "Connect…"
+        chatgptStatus.show(connected ? (acct.email.map { "Connected as \($0)" } ?? "Connected") : "Sign in to use Ask and Chat")
+        let models = connected ? acct.cachedModels : []
+        modelStatus.show(modelError ?? (modelTask == nil ? nil : "Loading models…"))
+        if models.isEmpty {
+            let placeholder = !connected ? "Connect first" : modelTask != nil ? "Loading…"
+                : modelError != nil ? "Unavailable" : "No models available"
+            model.options = [.init(title: placeholder, enabled: false)]
+            model.select(0)
+        } else {
+            model.options = models.map { .init(title: $0.displayName) }
+            model.select(models.firstIndex { $0.slug == acct.model } ?? 0)
+        }
+        model.isEnabled = !models.isEmpty
+        modelRefresh.text = modelError == nil ? "Refresh" : "Retry"
+        modelRefresh.isEnabled = connected && modelTask == nil
+    }
+
+    private func loadModels() {
+        let acct = ChatGPTAccount.shared
+        guard acct.isConnected, modelTask == nil else { return }
+        didRequestModels = true
+        modelError = nil
+        modelTask = Task {
+            do { _ = try await acct.availableModels() }
+            catch { if !Task.isCancelled { modelError = error.localizedDescription } }
+            guard !Task.isCancelled else { return }
+            modelTask = nil
+            refreshChatGPT()
+        }
+        refreshChatGPT()
+    }
+
+    private func toggleChatGPT() {
+        let acct = ChatGPTAccount.shared
+        if acct.isConnected {
+            modelTask?.cancel()
+            modelTask = nil
+            modelError = nil
+            acct.disconnect()
+            refreshChatGPT()
+            return
+        }
+        chatgptButton.isEnabled = false
+        chatgptStatus.show("Finish signing in in the new tab…")
+        Task { @MainActor in
+            do {
+                try await acct.connect()
+            } catch {
+                chatgptStatus.show(error.localizedDescription)
+            }
+            chatgptButton.isEnabled = true
+            // Sign-in happens in another tab; come back here once it's done.
+            if acct.isConnected { loadModels(); AppDelegate.shared.showSettings(nil) }
+        }
+    }
+
+    // MARK: Default browser
+
+    private static var isDefaultBrowser: Bool {
+        guard let probe = URL(string: "https://example.com"),
+              let handler = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return false }
+        return handler.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+            || Bundle(url: handler)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    @objc private func refreshDefaultBrowser() {
+        let isDefault = Self.isDefaultBrowser
+        defaultStatus.show(isDefault ? "Peek opens your links" : "Links open in another browser")
+        defaultButton.text = isDefault ? "Default" : "Make Default"
+        defaultButton.isEnabled = !isDefault
+    }
+
+    /// Asks macOS to make Peek the handler for web links and pages; macOS confirms with the user.
+    private func makeDefault() {
+        let app = Bundle.main.bundleURL
+        Task { @MainActor in
+            for scheme in ["http", "https"] {
+                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme)
+            }
+            for type in [UTType.html, UTType("public.xhtml")].compactMap({ $0 }) {
+                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type)
+            }
+            refreshDefaultBrowser()
+        }
+    }
+
+    // MARK: Privacy
+
+    @objc private func refreshBlocker() {
+        blockerStatus.show(ContentBlocker.shared.statusText)
+        updateLists.isEnabled = !ContentBlocker.shared.isUpdating
+        let n = Prefs.blockerAllowlist.count
+        allowlistLabel.show(n == 0 ? "None: the blocker is on everywhere" : "Off on \(n) site\(n == 1 ? "" : "s")")
+        resetAllowlist.isEnabled = n > 0
+        blocker.isOn = Prefs.blockerEnabled
+    }
+
+    private func resetSitePermissions() {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "Reset camera and microphone answers?"
@@ -330,255 +630,190 @@ final class SettingsView: NSView {
         }
     }
 
-    @objc private func manageWebsiteData() {
+    private func manageWebsiteData() {
         guard let window, websiteData == nil else { return }
         let manager = WebsiteDataWindow()
         websiteData = manager
         manager.present(in: window) { [weak self] in self?.websiteData = nil }
     }
+}
 
-    private static func header(_ text: String) -> NSView {
-        let l = NSTextField(labelWithString: text)
-        l.font = .systemFont(ofSize: 13, weight: .semibold)
-        return padded(l)
+// MARK: - Building blocks
+
+/// A row's small second line, hidden when empty.
+private final class Detail: NSTextField {
+    init() {
+        super.init(frame: .zero)
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        font = .systemFont(ofSize: 11.5)
+        textColor = .secondaryLabelColor
+        // Long statuses (filter list counts, errors) take a second line rather than being cut off.
+        cell?.wraps = true
+        cell?.truncatesLastVisibleLine = true
+        lineBreakMode = .byWordWrapping
+        maximumNumberOfLines = 2
+        preferredMaxLayoutWidth = 360
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        isHidden = true
     }
 
-    private static func note(_ text: String) -> NSView {
-        let l = NSTextField(wrappingLabelWithString: text)
-        l.font = .systemFont(ofSize: 11.5)
-        l.textColor = .secondaryLabelColor
-        l.preferredMaxLayoutWidth = 560
-        return padded(l)
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
-    private static func padded(_ l: NSView) -> NSView {
-        let v = NSView()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        v.addSubview(l)
+    func show(_ text: String?) {
+        stringValue = text ?? ""
+        toolTip = text
+        isHidden = (text ?? "").isEmpty
+    }
+}
+
+/// One setting: a title (and an optional line under it) on the left, its control on the right.
+private final class Row: NSView {
+    init(_ title: String, detail: String? = nil, detailView: NSView? = nil, trailing: NSView, icon: HugeIcon? = nil) {
+        super.init(frame: .zero)
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var lines: [NSView] = [titleLabel]
+        if let detail {
+            let d = Detail()
+            d.show(detail)
+            lines.append(d)
+        }
+        if let detailView { lines.append(detailView) }
+        let text = NSStackView(views: lines)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.detachesHiddenViews = true
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var leading: NSView = text
+        if let icon {
+            // A small metal tile, for the switch that rules a whole page.
+            let tile = IconTile(icon)
+            let s = NSStackView(views: [tile, text])
+            s.spacing = 11
+            s.alignment = .centerY
+            leading = s
+        }
+        for v in [leading, trailing] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4),
-            l.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -4),
-            l.topAnchor.constraint(equalTo: v.topAnchor), l.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
+            leading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            leading.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leading.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
+            leading.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -10),
+            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: 16),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        return v
     }
 
-    private static func row(_ title: String, _ control: NSView) -> NSView {
-        let l = NSTextField(labelWithString: title)
-        l.font = .systemFont(ofSize: 13)
-        return row(leading: l, trailing: control)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// A 30pt rounded tile: the dark face, a still liquid-metal ring and a white icon.
+private final class IconTile: NSView {
+    private let face = CAGradientLayer()
+    private let rim = MetallicRim()
+
+    init(_ icon: HugeIcon) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        PeekControlStyle.applyFace(face)
+        layer?.addSublayer(face)
+        rim.cornerRadius = 8
+        rim.rimWidth = 1.5
+        rim.speed = 0
+        rim.time = 2.6
+        let image = NSImageView(image: icon.image(size: 16, stroke: 1.7))
+        image.contentTintColor = .white
+        for v in [rim, image] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 30), heightAnchor.constraint(equalToConstant: 30),
+            rim.topAnchor.constraint(equalTo: topAnchor), rim.bottomAnchor.constraint(equalTo: bottomAnchor),
+            rim.leadingAnchor.constraint(equalTo: leadingAnchor), rim.trailingAnchor.constraint(equalTo: trailingAnchor),
+            image.centerXAnchor.constraint(equalTo: centerXAnchor), image.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
     }
 
-    private static func row(leading: NSView, trailing: NSView) -> NSView {
-        let r = NSStackView(views: [leading, NSView(), trailing])
-        r.alignment = .centerY
-        r.spacing = 10
-        r.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
-        r.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        return r
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
-    /// A rounded group with hairline separators between rows.
-    private static func group(_ rows: [NSView]) -> NSView {
-        let box = GroupView()
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        face.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+/// A rounded card holding rows, with hairlines between them that stop short of the left edge.
+private final class Card: NSView {
+    private var separators: [NSView] = []
+    private weak var lastRow: NSView?
+
+    init(_ rows: [NSView]) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.5
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.spacing = 0
+        stack.alignment = .trailing
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for (i, r) in rows.enumerated() {
+        lastRow = rows.last
+        for (i, row) in rows.enumerated() {
             if i > 0 {
-                let sep = NSBox()
-                sep.boxType = .separator
-                stack.addArrangedSubview(sep)
-                sep.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
+                let line = NSView()
+                line.wantsLayer = true
+                line.translatesAutoresizingMaskIntoConstraints = false
+                line.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                separators.append(line)
+                stack.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16).isActive = true
             }
-            stack.addArrangedSubview(r)
-            r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        box.addSubview(stack)
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        return box
-    }
-
-    // MARK: ChatGPT
-
-    private func refreshChatGPT() {
-        let acct = ChatGPTAccount.shared
-        let connected = acct.isConnected
-        if connected {
-            chatgptButton.title = "Disconnect"
-            chatgptStatus.stringValue = acct.email.map { "Connected as \($0)" } ?? "Connected"
-        } else {
-            chatgptButton.title = "Connect…"
-            chatgptStatus.stringValue = "Sign in to use Ask and Chat"
-        }
-        let models = connected ? acct.cachedModels : []
-        modelStatus.stringValue = modelError ?? (modelTask == nil ? "" : "Loading models…")
-        modelStatus.toolTip = modelError
-        modelStatus.isHidden = modelStatus.stringValue.isEmpty
-        modelPopup.removeAllItems()
-        for model in models {
-            let item = NSMenuItem(title: model.displayName, action: #selector(modelChanged(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = model.slug
-            modelPopup.menu?.addItem(item)
-        }
-        if models.isEmpty {
-            let placeholder: String
-            if !connected { placeholder = "Connect first" }
-            else if modelTask != nil { placeholder = "Loading…" }
-            else if modelError != nil { placeholder = "Unavailable" }
-            else { placeholder = "No models available" }
-            modelPopup.addItem(withTitle: placeholder)
-        } else if let index = models.firstIndex(where: { $0.slug == acct.model }) {
-            modelPopup.selectItem(at: index)
-        } else {
-            modelPopup.selectItem(at: 0)
-        }
-        modelPopup.isEnabled = !models.isEmpty
-        modelRefreshButton.title = modelError == nil ? "Refresh" : "Retry"
-        modelRefreshButton.isEnabled = connected && modelTask == nil
-    }
-
-    @objc private func loadModels() {
-        let acct = ChatGPTAccount.shared
-        guard acct.isConnected, modelTask == nil else { return }
-        didRequestModels = true
-        modelError = nil
-        modelTask = Task {
-            do { _ = try await acct.availableModels() }
-            catch { if !Task.isCancelled { modelError = error.localizedDescription } }
-            guard !Task.isCancelled else { return }
-            modelTask = nil
-            refreshChatGPT()
-        }
-        refreshChatGPT()
-    }
-
-    @objc private func toggleChatGPT() {
-        let acct = ChatGPTAccount.shared
-        if acct.isConnected {
-            modelTask?.cancel()
-            modelTask = nil
-            modelError = nil
-            acct.disconnect()
-            refreshChatGPT()
-            return
-        }
-        chatgptButton.isEnabled = false
-        chatgptStatus.stringValue = "Finish signing in in the new tab…"
-        Task { @MainActor in
-            do {
-                try await acct.connect()
-            } catch {
-                chatgptStatus.stringValue = error.localizedDescription
-            }
-            chatgptButton.isEnabled = true
-            // Sign-in happens in another tab; come back here once it's done.
-            if acct.isConnected { loadModels(); AppDelegate.shared.showSettings(nil) }
-        }
-    }
-
-    @objc private func modelChanged(_ sender: Any) {
-        guard let item = (sender as? NSMenuItem) ?? modelPopup.selectedItem,
-              let slug = item.representedObject as? String else { return }
-        modelPopup.select(item)
-        ChatGPTAccount.shared.model = slug
-    }
-
-    // MARK: Browsing
-
-    @objc private func cleanChanged() { Prefs.autoCleanHours = cleanOptions[cleanPopup.indexOfSelectedItem].1 }
-    @objc private func searchChanged() { Prefs.searchTemplate = searchOptions[searchPopup.indexOfSelectedItem].1 }
-
-    // MARK: Privacy
-
-    // MARK: Default browser
-
-    private static var isDefaultBrowser: Bool {
-        guard let probe = URL(string: "https://example.com"),
-              let handler = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return false }
-        return handler.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
-            || Bundle(url: handler)?.bundleIdentifier == Bundle.main.bundleIdentifier
-    }
-
-    @objc private func refreshDefaultBrowser() {
-        let isDefault = Self.isDefaultBrowser
-        defaultStatus.stringValue = isDefault ? "Peek opens your links" : "Links open in another browser"
-        defaultButton.title = isDefault ? "Default" : "Make Default"
-        defaultButton.isEnabled = !isDefault
-    }
-
-    /// Asks macOS to make Peek the handler for web links and pages; macOS confirms with the user.
-    @objc private func makeDefault() {
-        let app = Bundle.main.bundleURL
-        Task { @MainActor in
-            for scheme in ["http", "https"] {
-                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme)
-            }
-            for type in [UTType.html, UTType("public.xhtml")].compactMap({ $0 }) {
-                try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type)
-            }
-            refreshDefaultBrowser()
-        }
-    }
-
-    @objc private func themeChanged() { Prefs.theme = themeValues[max(0, themeControl.selectedSegment)] }
-
-    @objc private func webSearchChanged() { Prefs.webSearchEnabled = webSearchSwitch.state == .on }
-
-    @objc private func blockerChanged() {
-        Prefs.blockerEnabled = blockerSwitch.state == .on
-        ContentBlocker.shared.start()
-        ContentBlocker.shared.reapplyAll()
-        NotificationCenter.default.post(name: .blockerStatusDidChange, object: nil)
-    }
-
-    @objc private func updateLists() {
-        ContentBlocker.shared.update(force: true)
-        refreshBlocker()
-    }
-
-    @objc private func resetAllowlist() {
-        Prefs.blockerAllowlist = []
-        ContentBlocker.shared.reapplyAll()
-        NotificationCenter.default.post(name: .blockerStatusDidChange, object: nil)
-    }
-
-    @objc private func refreshBlocker() {
-        blockerStatus.stringValue = ContentBlocker.shared.statusText
-        updateButton.isEnabled = !ContentBlocker.shared.isUpdating
-        let n = Prefs.blockerAllowlist.count
-        allowlistLabel.stringValue = n == 0 ? "No sites with the blocker turned off"
-                                            : "Blocker off on \(n) site\(n == 1 ? "" : "s")"
-        clearAllowlist.isEnabled = n > 0
-    }
-
-}
-
-/// The rounded background of a settings group.
-private final class GroupView: NSView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.borderWidth = 0.5
         updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func setLastRowVisible(_ visible: Bool) {
+        lastRow?.isHidden = !visible
+        separators.last?.isHidden = !visible
+    }
+
     override func viewDidChangeEffectiveAppearance() { updateColors() }
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            // Visibly set off from the page in both modes.
-            layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.035)).cgColor
+            let dark = PeekControlStyle.isDark(self)
+            layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.white).cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = dark ? 0 : 0.04
+            layer?.shadowRadius = 3
+            layer?.shadowOffset = CGSize(width: 0, height: -1)
+            for line in separators { line.layer?.backgroundColor = NSColor.separatorColor.cgColor }
         }
     }
 }

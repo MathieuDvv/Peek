@@ -2,7 +2,13 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-struct SavedTab: Codable { var url: String; var title: String?; var pinned: Bool; var pinID: UUID? }
+struct SavedTab: Codable {
+    var url: String
+    var title: String?
+    var pinned: Bool
+    var pinID: UUID?
+    var group: TabGroup?
+}
 struct SavedWindow: Codable {
     var tabs: [SavedTab]
     /// The Space the window was showing (nil: the default one).
@@ -13,6 +19,7 @@ struct SavedWindow: Codable {
     var splitPairs: [[Int]]?
     var tabStripHidden: Bool?
     var addressBarHidden: Bool?
+    var wasFrontmost: Bool?
 }
 
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
@@ -73,7 +80,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The Space this window shows; its tabs are the window's unpinned tabs.
     var space: UUID?
 
-    init(saved: SavedWindow? = nil, isPrivate: Bool = false) {
+    init(saved: SavedWindow? = nil, isPrivate: Bool = false, applyStartupPreference: Bool = false) {
         dataStore = isPrivate ? .nonPersistent() : nil
         space = saved?.space
         let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -117,20 +124,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     t.isPinned = t.pinID != nil
                     t.restore(url: u, title: s.title)
                 } else { continue }
+                if !t.isPinned { t.group = s.group }
                 append(t)
                 restored[index] = t
             }
             restoreSplitPairs(saved.splitPairs ?? [], tabs: restored)
+            arrangeTabGroups()
         }
         syncPinnedTabs()
-        if let saved, let tab = restored[saved.active] ?? tabs.first {
-            select(tab)
-            if saved.askOpen == true { toggleAsk(pageContext: false) }
+        let last = saved.flatMap { restored[$0.active] ?? tabs.first }
+        if applyStartupPreference {
+            selectStartingTab(last: last)
+        } else if let last {
+            select(last)
         } else {
             newTab()
         }
+        if saved?.askOpen == true, Prefs.aiEnabled {
+            toggleAsk(pageContext: false)
+        }
 
         NotificationCenter.default.addObserver(self, selector: #selector(refreshShield), name: .blockerStatusDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(aiSettingsChanged), name: .aiSettingsDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAgents), name: .agentsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshExtensionButtons), name: .extensionsDidChange, object: nil)
         if !isPrivateWindow { ExtensionManager.shared.controller.didOpenWindow(self) }
         refreshExtensionButtons()
@@ -258,6 +274,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         bar.address.target = self; bar.address.action = #selector(addressEntered)
         bar.onResultMode = { [weak self] isChat, text in self?.submitResult(text, asChat: isChat) }
         bar.chat.target = self; bar.chat.action = #selector(chatButton)
+        bar.agents.target = self; bar.agents.action = #selector(showAgents)
         bar.shield.target = self; bar.shield.action = #selector(toggleBlockerForSite)
         bar.pictureInPicture.target = self; bar.pictureInPicture.action = #selector(togglePictureInPicture)
         bar.unpinnedExtensions.target = self
@@ -298,6 +315,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        littlePeek?.tab.close()
+        littlePeek?.dismiss(animated: false)
         for t in tabs {
             if !isPrivateWindow { ExtensionManager.shared.controller.didCloseTab(t, windowIsClosing: true) }
             t.close()
@@ -339,10 +358,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         strip.reload()
     }
 
-    func insert(_ tab: Tab, after other: Tab?, activate: Bool) {
+    func insert(_ tab: Tab, after other: Tab?, activate: Bool, groupWithSource: Bool = false) {
         tab.window = self
         var idx = tabs.count
-        if let other, let i = tabs.firstIndex(of: other) { idx = i + 1 }
+        if let other, tabs.contains(other) {
+            let sourceTabs = [other] + (splitPartner(of: other).map { [$0] } ?? [])
+            let isPinned = sourceTabs.contains(where: \.isPinned)
+            if groupWithSource {
+                if isPinned {
+                    if let id = sourceTabs.compactMap(\.pinID).first {
+                        tab.group = tabs.first(where: { $0.group?.id == id })?.group
+                            ?? TabGroup(id: id, name: TabGroup.suggestedName(for: [other]), automaticallyNamed: true)
+                    }
+                } else {
+                    let group = other.group
+                        ?? TabGroup(name: TabGroup.suggestedName(for: sourceTabs), automaticallyNamed: true)
+                    for member in sourceTabs { member.group = group }
+                    tab.group = group
+                    arrangeTabGroups()
+                }
+            }
+            let groupID = tab.group?.id ?? other.group?.id
+            if let last = tabs.lastIndex(where: { sourceTabs.contains($0) || (groupID != nil && $0.group?.id == groupID) }) {
+                idx = last + 1
+            }
+        }
         idx = max(idx, tabs.lastIndex(where: \.isPinned).map { $0 + 1 } ?? 0)
         tabs.insert(tab, at: idx)
         if !isPrivateWindow { ExtensionManager.shared.controller.didOpenTab(tab) }
@@ -351,10 +391,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @discardableResult
-    func openTab(url: URL?, activate: Bool = true, after other: Tab? = nil) -> Tab {
+    func openTab(url: URL?, activate: Bool = true, after other: Tab? = nil, groupWithSource: Bool = false) -> Tab {
         let tab = Tab(dataStore: dataStore)
         if let url { tab.load(url) }
-        insert(tab, after: other ?? (activate ? nil : activeTab), activate: activate)
+        insert(tab, after: other ?? (activate ? nil : activeTab), activate: activate, groupWithSource: groupWithSource)
         return tab
     }
 
@@ -380,6 +420,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func newTab() {
         openTab(url: nil)
+    }
+
+    private func selectStartingTab(last: Tab?) {
+        switch Prefs.startingTab {
+        case .lastOpened:
+            if let last { select(last); return }
+        case .newTab:
+            if let last, last.isBlank, last.group == nil, splitPartner(of: last) == nil {
+                select(last)
+                return
+            }
+        case .custom:
+            if let url = Prefs.startingTabURL {
+                if let tab = tabs.first(where: { $0.url == url }) { select(tab) }
+                else { openTab(url: url) }
+                return
+            }
+        }
+        newTab()
     }
 
     func select(_ tab: Tab, focus: Bool = true) {
@@ -446,6 +505,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             tab.pinID = nil
         } else {
             guard let url = tab.url, !tab.isBlank, tab.answer == nil else { return }
+            tab.group = nil
+            splitPartner(of: tab)?.group = nil
             let pin = PinnedTabs.Entry(id: UUID(), url: url, title: tab.title)
             PinnedTabs.entries = PinnedTabs.entries + [pin]
             tab.pinID = pin.id
@@ -511,26 +572,112 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         closeTab(tab)
     }
 
+    var namedTabGroups: [TabGroup] {
+        var seen: Set<UUID> = []
+        return tabs.compactMap(\.group).filter { seen.insert($0.id).inserted }.map(displayGroup)
+    }
+
+    func displayGroup(_ group: TabGroup) -> TabGroup {
+        guard group.automaticallyNamed == true else { return group }
+        var display = group
+        display.name = TabGroup.suggestedName(for: tabs.filter { $0.group?.id == group.id })
+        return display
+    }
+
+    func setTabGroup(_ group: TabGroup?, for tab: Tab) {
+        let members = [tab] + (splitPartner(of: tab).map { [$0] } ?? [])
+        guard tabs.contains(tab), !members.contains(where: \.isPinned) else { return }
+        let oldGroup = tab.group?.id
+        let destination = group?.id ?? oldGroup
+        let prior = tabs
+        if let destination, destination != oldGroup || group == nil,
+           let last = tabs.lastIndex(where: { !members.contains($0) && $0.group?.id == destination }) {
+            let anchor = tabs[last]
+            tabs.removeAll { members.contains($0) }
+            if let index = tabs.firstIndex(of: anchor) { tabs.insert(contentsOf: members, at: index + 1) }
+        }
+        for member in members { member.group = group }
+        arrangeTabGroups()
+        finishTabMove(members, from: prior)
+    }
+
+    func renameTabGroup(_ group: TabGroup, to name: String?) {
+        var updated = group
+        if let name { updated.name = name }
+        updated.automaticallyNamed = name == nil
+        for tab in tabs where tab.group?.id == group.id { tab.group = updated }
+        strip.reload()
+        if !isPrivateWindow { AppDelegate.shared.saveSession() }
+    }
+
+    /// Keep a group's members adjacent, preserving their order and the position of its first tab.
+    func arrangeTabGroups() {
+        let members = Dictionary(grouping: tabs.filter { $0.group != nil }, by: { $0.group?.id })
+        var seen: Set<UUID> = []
+        tabs = tabs.flatMap { tab in
+            guard let id = tab.group?.id else { return [tab] }
+            return seen.insert(id).inserted ? members[id] ?? [] : []
+        }
+    }
+
     func moveTab(_ tab: Tab, to target: Tab) {
         var groups = tabGroups
         guard let from = groups.firstIndex(where: { $0.contains(tab) }),
               let to = groups.firstIndex(where: { $0.contains(target) }), from != to,
               groups[from].contains(where: \.isPinned) == groups[to].contains(where: \.isPinned) else { return }
-        let group = groups.remove(at: from)
-        groups.insert(group, at: to)
+        if tab.group?.id != target.group?.id {
+            if tab.group == nil { moveTabs(groups[from], past: target, after: to > from) }
+            return
+        }
         let prior = tabs
+        let members = groups.remove(at: from)
+        groups.insert(members, at: to)
         let ordered = groups.flatMap { $0 }
         tabs = ordered.filter(\.isPinned) + ordered.filter { !$0.isPinned }
-        strip.reload()
-        for member in group where !isPrivateWindow {
-            if let oldIndex = prior.firstIndex(of: member), tabs.firstIndex(of: member) != oldIndex {
-                ExtensionManager.shared.controller.didMoveTab(member, from: oldIndex, in: self)
-            }
-        }
-        if group.contains(where: \.isPinned) {
+        finishTabMove(members, from: prior)
+        if members.contains(where: \.isPinned) {
             let byID = Dictionary(PinnedTabs.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             PinnedTabs.entries = tabs.compactMap { $0.pinID.flatMap { byID[$0] } }
             AppDelegate.shared.syncPinnedTabs()
+        }
+    }
+
+    func moveTabGroup(_ id: UUID, past target: Tab, after: Bool) {
+        guard target.group?.id != id else { return }
+        moveTabs(tabs.filter { $0.group?.id == id }, past: target, after: after)
+    }
+
+    func detachTab(_ tab: Tab, past target: Tab, after: Bool) {
+        guard tab.group != nil, let members = tabGroups.first(where: { $0.contains(tab) }) else { return }
+        moveTabs(members, past: target, after: after, removingGroup: true)
+    }
+
+    /// Place the moving tabs next to a complete group or split tab, keeping those units together.
+    private func moveTabs(_ members: [Tab], past target: Tab, after: Bool, removingGroup: Bool = false) {
+        guard !members.isEmpty, !members.contains(where: \.isPinned), !target.isPinned else { return }
+        let prior = tabs
+        let anchors: [Tab]
+        if let group = target.group {
+            anchors = tabs.filter { $0.group?.id == group.id }
+        } else {
+            anchors = [target] + (splitPartner(of: target).map { [$0] } ?? [])
+        }
+        let remaining = tabs.filter { !members.contains($0) }
+        let matches: (Tab) -> Bool = { anchors.contains($0) }
+        if let index = after ? remaining.lastIndex(where: matches) : remaining.firstIndex(where: matches) {
+            tabs = remaining
+            tabs.insert(contentsOf: members, at: index + (after ? 1 : 0))
+        }
+        if removingGroup { for member in members { member.group = nil } }
+        if tabs != prior || removingGroup { finishTabMove(members, from: prior) }
+    }
+
+    private func finishTabMove(_ members: [Tab], from prior: [Tab]) {
+        strip.reload()
+        for member in members where !isPrivateWindow {
+            if let oldIndex = prior.firstIndex(of: member), tabs.firstIndex(of: member) != oldIndex {
+                ExtensionManager.shared.controller.didMoveTab(member, from: oldIndex, in: self)
+            }
         }
     }
 
@@ -610,6 +757,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         removeSplit(containing: left)
         removeSplit(containing: right)
         splitPairs.append((left, right))
+        let group = left.isPinned || right.isPinned ? nil : left.group ?? right.group
+        left.group = group
+        right.group = group
+        arrangeTabGroups()
         select(existing == nil ? right : left)
         updatePanes()
         strip.reload()
@@ -682,6 +833,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Answers on a full-tab page, about any number of open tabs.
     func answer(_ question: String, about context: [Tab], in tab: Tab) {
+        // With AI off, anything that would have gone to Chat is a plain web search.
+        guard Prefs.aiEnabled else {
+            if let url = WebSearch(question).url { load(url, in: tab) }
+            return
+        }
         showAnswer(for: WebSearch(question), about: context, in: tab, reuse: false)
     }
 
@@ -691,7 +847,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             view.search = search
             tab.showAnswer(view)
         } else {
-            let view = AnswerView(search: search, openLink: { [weak self, weak tab] url in self?.openTab(url: url, after: tab) })
+            let view = AnswerView(search: search, openLink: { [weak self, weak tab] url in
+                self?.openTab(url: url, after: tab, groupWithSource: true)
+            })
             tab.showAnswer(view)
             view.ask(search.query, about: context)
         }
@@ -710,8 +868,37 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Opens the Ask panel and asks a question, optionally about a specific tab.
     func ask(_ question: String, about tab: Tab?) {
+        guard Prefs.aiEnabled else { return }
         if !isAskOpen { toggleAsk(pageContext: tab != nil) }
         askPanel.ask(question, about: tab)
+    }
+
+    // MARK: Little Peek
+
+    private var littlePeek: LittlePeekView?
+
+    /// Space-click on a link: the page opens in a card floating over this window (see `LittlePeek`).
+    func showLittlePeek(_ url: URL, from source: Tab) {
+        littlePeek?.tab.close()
+        littlePeek?.dismiss(animated: false)
+        guard let content = window?.contentView else { return }
+        let view = LittlePeekView(url: url, source: source, controller: self)
+        view.onDismiss = { [weak self, weak view] in
+            guard let self, self.littlePeek === view else { return }
+            self.littlePeek = nil
+            self.focusActivePane()
+        }
+        littlePeek = view
+        view.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: content.topAnchor),
+            view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        ])
+        content.layoutSubtreeIfNeeded()
+        view.present()
     }
 
     /// Asks each page on screen whether it still responds (see `Tab.checkResponsiveness`).
@@ -746,7 +933,46 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateShield(bar, for: tab)
         updatePictureInPictureButton(for: tab)
         // Hidden on the new tab page (it has its own question box) and while the Chat panel is open.
-        bar.chat.isHidden = tab.isBlank || tab.isPeekPage || isAskOpen
+        bar.chat.isHidden = !Prefs.aiEnabled || tab.isBlank || tab.isPeekPage || isAskOpen
+        updateAgentsButton(bar)
+    }
+
+    // MARK: AI switch and agents
+
+    @objc private func aiSettingsChanged() {
+        if !Prefs.aiEnabled && isAskOpen { closeAsk() }
+        if !Prefs.aiEnabled { agentsPopover?.close() }
+        updateNavBar()
+    }
+
+    private var agentsPopover: NSPopover?
+
+    @objc private func refreshAgents() {
+        for (_, bar) in visibleBars { updateAgentsButton(bar) }
+    }
+
+    private func updateAgentsButton(_ bar: NavBarView) {
+        let monitor = AgentMonitor.shared
+        let visible = Prefs.aiEnabled && Prefs.showAgents && !isPrivateWindow && !monitor.sessions.isEmpty
+        bar.showAgents(visible ? monitor.sessions : [])
+    }
+
+    /// The agents popover: what each coding agent on this Mac is doing, updated live.
+    @objc func showAgents() {
+        guard Prefs.aiEnabled else { return }
+        if let agentsPopover, agentsPopover.isShown { agentsPopover.close(); return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = AgentsViewController()
+        agentsPopover = popover
+        let bar = navBar
+        let anchor: NSView = bar.agents.isHidden ? bar.addressPill : bar.agents
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    /// Something an agent did over MCP in this window, said briefly at the top of the page.
+    func announce(_ text: String) {
+        toast.show(text, image: HugeIcon.agents.image(size: 14, stroke: 1.7))
     }
 
     /// The active tab, toolbar and card share the page's header color.
@@ -867,6 +1093,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Ask
 
     func toggleAsk(pageContext: Bool) {
+        guard Prefs.aiEnabled else { return }
         if !isAskOpen {
             setAskOpen(true)
             askPanel.usePage = pageContext
@@ -1031,7 +1258,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                         in: PageScripts.hintsWorld) { [weak self, weak tab] result in
             guard let self, let tab, case .success(let value) = result,
                   let href = value as? String, let url = URL(string: href) else { return }
-            self.openTab(url: url, activate: false, after: tab)
+            self.openTab(url: url, activate: false, after: tab, groupWithSource: true)
             self.toast.show("Opened in background", image: nil)
         }
     }
@@ -1265,9 +1492,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if t.isBlank { address = "" } else if let u = t.url { address = u.absoluteString } else { return nil }
             indices[t] = nextIndex
             nextIndex += 1
-            return SavedTab(url: address, title: t.title, pinned: t.isPinned, pinID: t.pinID)
+            return SavedTab(url: address, title: t.title, pinned: t.isPinned, pinID: t.pinID, group: t.group)
         }
-        let active = activeTab.flatMap { indices[$0] ?? splitPartner(of: $0).flatMap { indices[$0] } } ?? 0
+        let active = activeTab.flatMap { indices[$0] ?? splitPartner(of: $0).flatMap { indices[$0] } }
+            ?? indices.max(by: { $0.key.lastActive < $1.key.lastActive })?.value
+            ?? 0
         let pairs = splitPairs.compactMap { pair -> [Int]? in
             guard let left = indices[pair.left], let right = indices[pair.right] else { return nil }
             return [left, right]

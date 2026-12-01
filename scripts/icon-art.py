@@ -1,90 +1,86 @@
 #!/usr/bin/env python3
-"""Draws the app icon's grid sphere: Resources/Peek.icon/Assets/PeekIcon.svg.
+"""Draws Peek's app icon: Resources/Peek.icon/Assets/PeekIcon.svg.
 
-The in-app mark (PeekMark.svg) has 16 hairline meridians, which is right at 150 pt but turns to mush at
-Dock and Finder sizes: 9/1024 lines are about one pixel wide there, the meridians blur together at the
-pole, and the faded bottom breaks up. The icon uses the same projection (tilted 30 degrees toward the
-viewer, near side only) with a larger sphere, fewer and heavier lines, and a gentler fade.
+The new tab page's dotted globe, up close: the sphere is larger than the tile and set toward the bottom
+right, so its edge curves across the top left and the rest runs off the corner. It uses the app's dither
+(Dither.sphere in Sources/Peek/Core/Look.swift: 4x4 Bayer threshold, lit side dense, lat/long lines,
+fading toward the bottom) and GlobeView's chrome bands. Two changes for legibility: grid lines and the rim
+are drawn at full brightness and never drop out, and the dithered shading between them is a little dimmer.
+Dots are large (48px cells) so they stay crisp when macOS scales the artwork to Dock sizes.
 
 Usage: scripts/icon-art.py
 """
 import math
 from pathlib import Path
 
-CANVAS = 1024
-CX = CY = CANVAS / 2
-R = 372             # sphere fills ~73% of the tile, like the system's own glyphs
-TILT = math.radians(30)
-MERIDIANS = 10      # every 36 degrees: about five visible, distinct even at the pole
-PARALLELS = (35, 0, -35)
-STROKE = 30         # ~3.75 px in a 128 px Dock tile, ~1 px at 32 px
 OUT = Path(__file__).resolve().parent.parent / 'Resources/Peek.icon/Assets/PeekIcon.svg'
+CANVAS = 1024
+CELL = 48                 # px per dot: big enough to stay crisp after macOS scales the icon for the Dock
+CELLS = 23                # dots across the sphere: 1104px, a bit bigger than the tile
+ORIGIN = (192, 240)       # the sphere's top-left: tucked into the bottom-right corner
+DOT = CELL * 0.41         # dot radius, the app's 18% gap
+PHASE = -0.7              # how far it has turned
+SHADE_ALPHA = 0.7         # shading dots, relative to line dots
+BAYER = [(v + 0.5) / 16 for v in (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)]
+CHROME = (('0', '#FFFFFF'), ('0.3', '#9A9DA3'), ('0.5', '#F4F5F7'), ('0.72', '#55585E'), ('1', '#D6D8DC'))
 
 
-def project(lat, lon):
-    x = math.cos(lat) * math.sin(lon)
-    y = math.sin(lat)
-    z = math.cos(lat) * math.cos(lon)
-    y2 = y * math.cos(TILT) - z * math.sin(TILT)
-    z2 = y * math.sin(TILT) + z * math.cos(TILT)
-    return CX + R * x, CY - R * y2, z2
+def sample(nx, ny, phase, step=math.pi / 7, w=0.11):
+    """Dither.sphere, split in two: (on a line or the rim, shading 0...1, fade 0...1). None outside."""
+    r2 = nx * nx + ny * ny
+    fade = 1 - ((ny + 1) / 2) * 0.55
+    # The outline: every dot the circle passes through, one dot wide and unbroken, lit like the sphere so it
+    # brightens toward the light and dims away from it. Just inside, a narrow clear band, so meridians can
+    # come close to the edge without merging into a bulge.
+    from_edge = (1 - math.sqrt(r2)) * CELLS / 2  # in dots; negative outside
+    if from_edge <= -0.5:
+        return None
+    if from_edge < 0.5:
+        r = math.sqrt(r2) or 1
+        lit = max(0, -0.45 * nx / r - 0.55 * ny / r)  # the light's direction, on the outline
+        return 'rim', 0.45 + 0.55 * min(1, lit * 1.6), fade
+    if from_edge < 1.0:
+        return False, 0, fade
+    z = math.sqrt(1 - r2)
+    ca, sa = math.cos(phase), math.sin(phase)
+    xr, zr = nx * ca - z * sa, nx * sa + z * ca
+    lat, lon = math.asin(ny), math.atan2(xr, zr)
 
+    def off(v):
+        return abs(math.fmod(math.fmod(v / step, 1) + 1.5, 1) - 0.5)
 
-def visible(samples, shortest=0):
-    """Path data for the near side of a sampled curve, ending exactly on the outline. Pieces shorter than
-    `shortest` are left out: at icon weight they read as dots, not lines."""
-    def cross(a, b):
-        t = a[2] / (a[2] - b[2])
-        return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-
-    pieces, piece = [], None
-    for i, p in enumerate(samples):
-        if p[2] >= 0:
-            if piece is None:
-                piece = [cross(samples[i - 1], p)] if i > 0 and samples[i - 1][2] < 0 else []
-            piece.append(p[:2])
-        elif piece is not None:
-            piece.append(cross(samples[i - 1], p))
-            pieces.append(piece)
-            piece = None
-    if piece is not None:
-        pieces.append(piece)
-
-    def length(points):
-        return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
-
-    return ' '.join(
-        ' '.join(f'{"M" if j == 0 else "L"}{x:.1f} {y:.1f}' for j, (x, y) in enumerate(points))
-        for points in pieces if len(points) > 1 and length(points) >= shortest)
+    light = max(0, -0.45 * nx - 0.55 * ny + 0.7 * z)
+    on_line = off(lat) < w or off(lon) < w * 1.2 / max(0.25, math.cos(lat))
+    return on_line, light * 0.55 * fade, fade
 
 
 def main():
-    paths = []
-    for lat in PARALLELS:
-        rad = math.radians(lat)
-        samples = [project(rad, 2 * math.pi * k / 180) for k in range(181)]
-        # Start on the far side so the near arc comes out as one piece.
-        far = min(range(180), key=lambda k: samples[k][2])
-        paths.append(visible(samples[far:180] + samples[:far + 1]))
-    for m in range(MERIDIANS):
-        lon = 2 * math.pi * m / MERIDIANS
-        paths.append(visible([project(math.pi / 2 - math.pi * k / 120, lon) for k in range(121)], shortest=0.6 * R))
-
-    top, bottom = CY - R - STROKE, CY + R + STROKE
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS}" height="{CANVAS}" viewBox="0 0 {CANVAS} {CANVAS}">'
-        f'<defs><linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0" y1="{top:.0f}" x2="0" y2="{bottom:.0f}">'
-        '<stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/>'
-        '<stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.85"/>'
-        '<stop offset="1" stop-color="#FFFFFF" stop-opacity="0.42"/>'
-        '</linearGradient></defs>'
-        f'<g fill="none" stroke="url(#ink)" stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round">'
-        f'<circle cx="{CX:.0f}" cy="{CY:.0f}" r="{R}"/>'
-        + ''.join(f'<path d="{d}"/>' for d in paths if d)
-        + '</g></svg>\n'
-    )
-    OUT.write_text(svg)
-    print(f'Wrote {OUT.relative_to(OUT.parents[3])}')
+    ox, oy = ORIGIN
+    dots = []
+    for j in range(CELLS):
+        for i in range(CELLS):
+            nx = ((i + 0.5) / CELLS) * 2 - 1
+            ny = ((j + 0.5) / CELLS) * 2 - 1
+            s = sample(nx * 1.04, ny * 1.04, PHASE)
+            if s is None:
+                continue
+            on_line, shade, fade = s
+            cx, cy = ox + i * CELL + CELL / 2, oy + j * CELL + CELL / 2
+            if cx - DOT > CANVAS or cy - DOT > CANVAS:
+                continue
+            t = BAYER[(j % 4) * 4 + (i % 4)]
+            if on_line == 'rim':
+                dots.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{DOT:.1f}" fill-opacity="{shade:.2f}"/>')
+            elif on_line and 0.95 * fade > t * 0.6:
+                dots.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{DOT:.1f}"/>')
+            elif shade > t:
+                dots.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{DOT:.1f}" fill-opacity="{SHADE_ALPHA}"/>')
+    stops = ''.join(f'<stop offset="{o}" stop-color="{c}"/>' for o, c in CHROME)
+    OUT.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS}" height="{CANVAS}" viewBox="0 0 {CANVAS} {CANVAS}">'
+                   f'<defs><linearGradient id="chrome" gradientUnits="userSpaceOnUse" x1="0" y1="{CANVAS}" '
+                   f'x2="{CANVAS}" y2="0">{stops}</linearGradient></defs>'
+                   f'<g fill="url(#chrome)">{"".join(dots)}</g></svg>\n')
+    print(f'{OUT}: {len(dots)} dots')
 
 
 if __name__ == '__main__':
