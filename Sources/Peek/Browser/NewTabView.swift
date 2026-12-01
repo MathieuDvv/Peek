@@ -29,6 +29,9 @@ final class NewTabView: NSView {
     private weak var tab: Tab?
     let composer = OmniboxView()
     private let bookmarkBar = NSScrollView()
+    private let phoneTabsButton = NSButton(image: HugeIcon.phone.image(size: 17), target: nil, action: nil)
+    private lazy var bookmarksAtEdge = bookmarkBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
+    private lazy var bookmarksBeforePhone = bookmarkBar.trailingAnchor.constraint(equalTo: phoneTabsButton.leadingAnchor, constant: -8)
     private let bookmarks = NSStackView()
     private let logo = GlobeView()
     private let vignette = VignetteView()
@@ -74,7 +77,12 @@ final class NewTabView: NSView {
             privateNote.lineBreakMode = .byTruncatingTail
         }
         privateNote.isHidden = !isPrivate
-        for v in [vignette, bookmarkBar, logo, composer, privateNote] as [NSView] {
+        phoneTabsButton.isBordered = false
+        phoneTabsButton.target = self
+        phoneTabsButton.action = #selector(showPhoneTabs)
+        phoneTabsButton.toolTip = "Tabs on iPhone"
+        phoneTabsButton.setAccessibilityLabel("Tabs on iPhone")
+        for v in [vignette, bookmarkBar, logo, composer, privateNote, phoneTabsButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -83,8 +91,11 @@ final class NewTabView: NSView {
             vignette.leadingAnchor.constraint(equalTo: leadingAnchor), vignette.trailingAnchor.constraint(equalTo: trailingAnchor),
             bookmarkBar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             bookmarkBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            bookmarkBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             bookmarkBar.heightAnchor.constraint(equalToConstant: 28),
+            phoneTabsButton.centerYAnchor.constraint(equalTo: bookmarkBar.centerYAnchor),
+            phoneTabsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            phoneTabsButton.widthAnchor.constraint(equalToConstant: 28),
+            phoneTabsButton.heightAnchor.constraint(equalToConstant: 28),
             composer.centerXAnchor.constraint(equalTo: centerXAnchor),
             // The field's middle sits at the page's middle.
             composer.topAnchor.constraint(equalTo: centerYAnchor, constant: -20),
@@ -101,6 +112,9 @@ final class NewTabView: NSView {
             privateNote.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
         ])
         updateColors()
+        refreshPhoneTabs()
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshPhoneTabs),
+                                               name: .peekSyncDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBookmarks),
                                                name: .bookmarksDidChange, object: nil)
     }
@@ -112,6 +126,7 @@ final class NewTabView: NSView {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             layer?.backgroundColor = (vignette.isPrivate ? NSColor.black : Chrome.page).cgColor
             vignette.needsDisplay = true
+            phoneTabsButton.contentTintColor = .secondaryLabelColor
             logo.tint = NSColor.labelColor.withAlphaComponent(dark ? 0.9 : 0.85)
         }
     }
@@ -175,6 +190,36 @@ final class NewTabView: NSView {
         case .command:
             break
         }
+    }
+
+    @objc private func refreshPhoneTabs() {
+        let show = !Edition.isLegacy && controller?.isPrivateWindow == false && !PeekSync.shared.phoneTabs.isEmpty
+        phoneTabsButton.isHidden = !show
+        if show {
+            bookmarksAtEdge.isActive = false
+            bookmarksBeforePhone.isActive = true
+        } else {
+            bookmarksBeforePhone.isActive = false
+            bookmarksAtEdge.isActive = true
+        }
+    }
+
+    @objc private func showPhoneTabs() {
+        let menu = NSMenu()
+        for tab in PeekSync.shared.phoneTabs {
+            let item = NSMenuItem(title: tab.title, action: #selector(openPhoneTab(_:)), keyEquivalent: "")
+            item.image = HugeIcon.tab.image(size: 15)
+            item.target = self
+            item.representedObject = tab.url
+            menu.addItem(item)
+        }
+        guard !menu.items.isEmpty else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: phoneTabsButton)
+    }
+
+    @objc private func openPhoneTab(_ item: NSMenuItem) {
+        guard let tab, let url = item.representedObject as? URL else { return }
+        controller?.load(url, in: tab)
     }
 
     private func showTabMenu() {

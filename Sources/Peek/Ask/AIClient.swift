@@ -44,6 +44,10 @@ enum AIClient {
     /// Returns "end_turn", "max_tokens" or nil.
     static func stream(system: String, messages: [Message], webSearch: Bool,
                        onEvent: @escaping @MainActor (Event) -> Void) async throws -> String? {
+        // Settings › AI › Model: Apple's on-device model keeps the conversation on this Mac.
+        if Prefs.aiModel == .onDevice {
+            return try await OnDeviceModel.stream(system: system, messages: messages, onEvent: onEvent)
+        }
         let account = ChatGPTAccount.shared
         guard account.isConnected else { throw ChatGPTAccount.Failure.notConnected }
         if account.model == nil { _ = try await account.availableModels() }

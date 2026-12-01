@@ -1,4 +1,12 @@
-import AppKit
+import Foundation
+
+#if os(iOS)
+typealias BlockerTab = PageTab
+private typealias BlockerPreferences = MobileBlockerPreferences
+#else
+typealias BlockerTab = Tab
+private typealias BlockerPreferences = Prefs
+#endif
 import WebKit
 
 /// The built-in ad and tracker blocker. Downloads uBlock Origin's default filter lists, converts them
@@ -30,7 +38,7 @@ final class ContentBlocker {
     private var lastStats: FilterConverter.Stats?
     private let store = WKContentRuleListStore.default()!
     private var cacheDir: URL {
-        let u = Prefs.supportDirectory.appendingPathComponent("Filters", isDirectory: true)
+        let u = BlockerPreferences.supportDirectory.appendingPathComponent("Filters", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
@@ -43,9 +51,9 @@ final class ContentBlocker {
     /// Loads the compiled lists, downloading and compiling them first if needed. Does nothing while the
     /// blocker is off, so turning it off also skips the download and the compile.
     func start() {
-        guard Prefs.blockerEnabled, lists.isEmpty, !isUpdating else { return }
+        guard BlockerPreferences.blockerEnabled, lists.isEmpty, !isUpdating else { return }
         let ids = storedIDs
-        guard !ids.isEmpty, Prefs.filtersVersion == Self.converterVersion else { update(force: true); return }
+        guard !ids.isEmpty, BlockerPreferences.filtersVersion == Self.converterVersion else { update(force: true); return }
         var loaded: [WKContentRuleList?] = Array(repeating: nil, count: ids.count)
         let group = DispatchGroup()
         for (i, id) in ids.enumerated() {
@@ -59,7 +67,7 @@ final class ContentBlocker {
             let found = loaded.compactMap { $0 }
             if found.count == ids.count {
                 self.install(found)
-                if Date().timeIntervalSince(Prefs.filtersUpdated ?? .distantPast) > Self.refreshInterval {
+                if Date().timeIntervalSince(BlockerPreferences.filtersUpdated ?? .distantPast) > Self.refreshInterval {
                     self.update(force: false)
                 }
             } else {
@@ -133,8 +141,8 @@ final class ContentBlocker {
             for id in old { self.store.removeContentRuleList(forIdentifier: id) { _ in } }
             UserDefaults.standard.set(generation, forKey: "filterGeneration")
             self.storedIDs = ids.enumerated().filter { compiled[$0.offset] != nil }.map(\.element)
-            Prefs.filtersUpdated = Date()
-            Prefs.filtersVersion = Self.converterVersion
+            BlockerPreferences.filtersUpdated = Date()
+            BlockerPreferences.filtersVersion = Self.converterVersion
             self.lastStats = stats
             UserDefaults.standard.set([stats.network, stats.exceptions, stats.cosmetic, stats.skipped], forKey: "filterStats")
             self.install(lists)
@@ -156,10 +164,14 @@ final class ContentBlocker {
     // MARK: Tabs
 
     /// Installs or removes the rule lists in a tab before it loads `url`.
-    func prepare(_ tab: Tab, for url: URL?) {
+    func prepare(_ tab: BlockerTab, for url: URL?) {
         let host = (url ?? tab.url)?.host?.lowercased()
-        let allowed = host.map { h in Prefs.blockerAllowlist.contains(h) } ?? false
-        let want = Prefs.blockerEnabled && !allowed ? lists : []
+        #if os(iOS)
+        let allowed = host.map { tab.bypassesBlocker(for: $0) } ?? false
+        #else
+        let allowed = host.map { BlockerPreferences.blockerAllowlist.contains($0) } ?? false
+        #endif
+        let want = BlockerPreferences.blockerEnabled && !allowed ? lists : []
         let have = tab.appliedRuleLists
         if have.count == want.count && zip(have, want).allSatisfy({ $0 === $1 }) { return }
         let ucc = tab.webView.configuration.userContentController
@@ -169,17 +181,21 @@ final class ContentBlocker {
     }
 
     func reapplyAll() {
+        #if os(iOS)
+        MobileExtensions.shared.browser?.allTabs.forEach { prepare($0, for: nil) }
+        #else
         for w in AppDelegate.shared.windows {
             for t in w.tabs { prepare(t, for: nil) }
             w.refreshShield()
         }
+        #endif
     }
 
     var statusText: String {
         if isUpdating { return "Updating filter lists…" }
         if let lastError { return lastError }
         let s = UserDefaults.standard.array(forKey: "filterStats") as? [Int] ?? []
-        guard s.count == 4, let date = Prefs.filtersUpdated else { return "Filter lists not downloaded yet." }
+        guard s.count == 4, let date = BlockerPreferences.filtersUpdated else { return "Filter lists not downloaded yet." }
         let when = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
         let f = NumberFormatter(); f.numberStyle = .decimal
         let n = { (i: Int) in f.string(from: NSNumber(value: s[i])) ?? "\(s[i])" }

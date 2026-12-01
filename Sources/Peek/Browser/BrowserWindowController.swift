@@ -909,6 +909,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func tabDidChange(_ tab: Tab) {
         panes[tab]?.updateOverlay()
+        if tab.inspect != nil { panes[tab]?.updateInspect() }
         strip.refresh(tab)
         if bar(for: tab) != nil { updateNavBar() }
     }
@@ -1277,6 +1278,78 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard Prefs.summarizeOnOpen, isAskOpen, tab === activeTab, tab.isWebPage else { return }
         askPanel.summarizeIfNew(tab)
     }
+
+    // MARK: Peek Inspect
+
+    /// ⌥⌘I: Inspect on or off for the tab being worked in. Opening it puts the keyboard in the panel.
+    func toggleInspect() {
+        guard let tab = activeTab else { return }
+        let session = tab.inspectSession
+        if session.isOpen {
+            session.close()
+        } else {
+            session.open()
+            focusInspect(session)
+        }
+    }
+
+    /// ⌥⌘J: the console, with the caret in its prompt.
+    func showConsole() {
+        guard let tab = activeTab else { return }
+        tab.inspectSession.focusConsole()
+    }
+
+    /// ⇧⌘C: pick an element on the page with the pointer.
+    func pickElement() {
+        guard let tab = activeTab, tab.isWebPage else { NSSound.beep(); return }
+        tab.inspectSession.startPicking()
+        window?.makeFirstResponder(tab.webView)
+    }
+
+    /// The page's context menu: Inspect on the element under the pointer.
+    func inspectElement(at point: CGPoint, in tab: Tab?) {
+        guard let tab, tab.isWebPage else { return }
+        if activeTab !== tab { select(tab, focus: false) }
+        tab.inspectSession.inspectElement(at: point)
+    }
+
+    /// ⇧⌥⌘M: the page at a phone's size, or back to the window's size. Remembers the last device.
+    func toggleDeviceMode() {
+        guard let tab = activeTab else { return }
+        let session = tab.inspectSession
+        if session.device != nil {
+            session.setDevice(nil)
+        } else {
+            let name = UserDefaults.standard.string(forKey: "inspectDevice")
+            session.setDevice(DeviceProfile.all.first { $0.name == name } ?? DeviceProfile.phones[0])
+        }
+        if let name = session.device?.name, name != "Responsive" { UserDefaults.standard.set(name, forKey: "inspectDevice") }
+    }
+
+    func toggleInspectDock() {
+        guard let session = activeTab?.inspect, session.isOpen else { return }
+        session.setDock(InspectPrefs.dock == .bottom ? .right : .bottom)
+    }
+
+    private func focusInspect(_ session: DevToolsSession) {
+        DispatchQueue.main.async { [weak self] in
+            self?.window?.makeFirstResponder(session.panelWebView)
+        }
+    }
+
+    var isInspectOpen: Bool { activeTab?.inspect?.isOpen == true }
+    var isDeviceModeOn: Bool { activeTab?.inspect?.device != nil }
+
+    func inspectDidChange(for tab: Tab?) {
+        guard let tab else { return }
+        panes[tab]?.updateInspect()
+    }
+
+    func inspectDockDidChange() {
+        for pane in panes.values { pane.updateInspect() }
+    }
+
+    func showToast(_ text: String, image: NSImage? = nil) { toast.show(text, image: image) }
 
     func showFind() { activeTab.flatMap { panes[$0] }?.showFind() }
     func findNext(backwards: Bool) { activeTab.flatMap { panes[$0] }?.findNext(backwards: backwards) }

@@ -61,15 +61,116 @@ final class BrowserPane: NSView {
         page.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(page)
         pageTopToContent = page.topAnchor.constraint(equalTo: content.topAnchor)
+        pageBottom = page.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        pageTrailing = page.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         NSLayoutConstraint.activate([
-            pageTopToContent,
-            page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            pageTopToContent, pageBottom, pageTrailing,
             page.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
         ])
         page.addSubview(tab.webView)
         Self.pin(tab.webView, to: page)
         updateOverlay()
+        updateInspect()
+    }
+
+    // MARK: Inspect and device mode
+
+    private var pageBottom: NSLayoutConstraint!
+    private var pageTrailing: NSLayoutConstraint!
+    private var inspectConstraints: [NSLayoutConstraint] = []
+    private weak var inspectView: DevToolsView?
+    private var inspectDock: InspectPrefs.Dock?
+    private var stage: DeviceStage?
+
+    /// Lays out Peek Inspect for this tab: the panel docked below or beside the page, and the page on a
+    /// device stage while device mode is on.
+    func updateInspect() {
+        let session = tab.inspect
+        // Device mode
+        if let session, session.device != nil {
+            if stage == nil {
+                let stage = DeviceStage(session: session)
+                page.addSubview(stage, positioned: .below, relativeTo: nil)
+                Self.pin(stage, to: page)
+                stage.host(tab.webView)
+                BrowserMotion.fadeIn(stage, from: 0.4)
+                self.stage = stage
+            } else if tab.webView.superview == nil || tab.webView.superview === page {
+                stage?.host(tab.webView)
+            }
+            stage?.refresh()
+        } else if let stage {
+            stage.release()
+            stage.removeFromSuperview()
+            self.stage = nil
+            if tab.webView.superview !== page {
+                tab.webView.removeFromSuperview()
+                page.addSubview(tab.webView, positioned: .below, relativeTo: nil)
+                Self.pin(tab.webView, to: page)
+            }
+            tab.webView.isHidden = overlay != nil
+        }
+        // The panel
+        let open = session?.isOpen == true
+        let dock = InspectPrefs.dock
+        if !open {
+            if let inspectView {
+                NSLayoutConstraint.deactivate(inspectConstraints)
+                inspectConstraints = []
+                inspectView.removeFromSuperview()
+                self.inspectView = nil
+                inspectDock = nil
+                pageBottom.isActive = true
+                pageTrailing.isActive = true
+            }
+            return
+        }
+        guard let session else { return }
+        let view = session.view
+        if inspectView === view, inspectDock == dock { session.refreshConnection(); return }
+        NSLayoutConstraint.deactivate(inspectConstraints)
+        if view.superview !== content {
+            view.removeFromSuperview()
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+            if inspectView == nil { BrowserMotion.fadeIn(view, offset: dock == .bottom ? 6 : 0) }
+        }
+        view.setDock(dock)
+        let size: NSLayoutConstraint
+        if dock == .bottom {
+            pageTrailing.isActive = true
+            pageBottom.isActive = false
+            size = view.heightAnchor.constraint(equalToConstant: InspectPrefs.height).withPriority(.defaultHigh)
+            inspectConstraints = [
+                view.topAnchor.constraint(equalTo: page.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                size,
+                view.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
+                page.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            ]
+            view.onResize = { InspectPrefs.height = $0 }
+        } else {
+            pageBottom.isActive = true
+            pageTrailing.isActive = false
+            size = view.widthAnchor.constraint(equalToConstant: InspectPrefs.width).withPriority(.defaultHigh)
+            inspectConstraints = [
+                view.leadingAnchor.constraint(equalTo: page.trailingAnchor),
+                view.topAnchor.constraint(equalTo: page.topAnchor),
+                view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                size,
+                view.widthAnchor.constraint(greaterThanOrEqualToConstant: 280),
+                page.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
+            ]
+            view.onResize = { InspectPrefs.width = $0 }
+        }
+        view.sizeConstraint = size
+        NSLayoutConstraint.activate(inspectConstraints)
+        inspectView = view
+        inspectDock = dock
+        session.refreshConnection()
     }
 
     /// Islands: the pane is its own rounded card (Chat open, or side by side). Side by side, it also
@@ -116,6 +217,7 @@ final class BrowserPane: NSView {
             BrowserMotion.fadeIn(wanted, from: 0.25, offset: -4)
         }
         tab.webView.isHidden = wanted != nil
+        stage?.isHidden = wanted != nil
         overlay = wanted
     }
 
@@ -157,6 +259,12 @@ final class BrowserPane: NSView {
         else if let history = overlay as? HistoryView { history.focus() }
         else if let reader = overlay as? ReaderView { reader.focus() }
         else { window?.makeFirstResponder(tab.webView) }
+    }
+
+    /// The panel has keyboard focus (so ⌥⌘I from there closes it, and focus returns to the page).
+    var inspectHasFocus: Bool {
+        guard let inspectView, let responder = window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: inspectView)
     }
 
     // MARK: Find
@@ -227,6 +335,10 @@ final class BrowserPane: NSView {
     func detach() {
         hideFindQuietly()
         overlay?.removeFromSuperview()
+        stage?.release()
+        stage?.removeFromSuperview()
+        stage = nil
+        if let inspectView, inspectView.superview === content { inspectView.removeFromSuperview() }
         tab.webView.removeFromSuperview()
         tab.webView.isHidden = false
     }

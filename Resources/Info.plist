@@ -26,6 +26,12 @@
     <string>Peek requests camera access when you allow a website to use your camera.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Peek requests microphone access when you allow a website to use your microphone.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Peek uses the local network to connect to Peek on your iPhone.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_peek-sync._tcp</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <!-- A browser opens http:// pages; App Transport Security would otherwise refuse them. -->

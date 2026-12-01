@@ -68,6 +68,12 @@ enum Browser {
 final class PeekWebView: WKWebView {
     weak var tab: Tab?
 
+    private var inspectPoint: CGPoint = .zero
+
+    @objc private func inspectElement() {
+        tab?.window?.inspectElement(at: inspectPoint, in: tab)
+    }
+
     @objc private func writeWithChat() {
         guard let tab else { return }
         WriteWithChat.start(in: tab)
@@ -82,6 +88,20 @@ final class PeekWebView: WKWebView {
             write.target = self
             menu.insertItem(.separator(), at: 0)
             menu.insertItem(write, at: 0)
+        }
+        // Peek Inspect's own "Inspect Element", for the element under the pointer. WebKit's item (when it
+        // shows) keeps opening Safari's Web Inspector, so it's renamed to say so.
+        if tab.isWebPage {
+            for item in menu.items where item.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" {
+                item.title = "Open Web Inspector"
+            }
+            let point = convert(event.locationInWindow, from: nil)
+            let y = isFlipped ? point.y : bounds.height - point.y
+            inspectPoint = CGPoint(x: point.x / max(pageZoom, 0.01), y: y / max(pageZoom, 0.01))
+            let inspectItem = NSMenuItem(title: "Inspect Element", action: #selector(inspectElement), keyEquivalent: "")
+            inspectItem.target = self
+            menu.addItem(.separator())
+            menu.addItem(inspectItem)
         }
         let items = tab.isPrivate ? [] : ExtensionManager.shared.contextMenuItems(for: tab)
         if !items.isEmpty {
@@ -114,6 +134,14 @@ final class Tab: NSObject {
     var pendingURL: URL?
     var pictureInPictureFrames: [String: PictureInPicture.Frame] = [:]
     var isPictureInPictureActive: Bool { pictureInPictureFrames.values.contains(where: \.isFloating) }
+    /// Peek Inspect for this tab, made the first time it's opened here.
+    private(set) var inspect: DevToolsSession?
+    var inspectSession: DevToolsSession {
+        if let inspect { return inspect }
+        let session = DevToolsSession(tab: self)
+        inspect = session
+        return session
+    }
 
     private var observers: [NSKeyValueObservation] = []
     private var colorWork: DispatchWorkItem?
@@ -363,6 +391,7 @@ final class Tab: NSObject {
     }
 
     func close() {
+        inspect?.close()
         recentAnswer?.session.stop()
         colorWork?.cancel()
         detach(webView)

@@ -34,14 +34,39 @@ IDENTITY="${PEEK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk
 # Passkeys need Apple's web-browser public-key-credential entitlement. Once Apple grants it to
 # app.peek.Peek, download the provisioning profile and set PEEK_PROVISIONING_PROFILE to its path.
 # Without a profile the entitlement must not be signed in, or macOS refuses to launch the app.
+CLOUD_PROFILE="${PEEK_CLOUDKIT_PROFILE:-build/Peek-cloud.provisionprofile}"
+ENTITLEMENTS="$ICON_OUTPUT/Peek.entitlements"
+SIGN_OPTIONS=(--force --options runtime)
 if [[ -n "${PEEK_PROVISIONING_PROFILE:-}" ]]; then
   cp "$PEEK_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
-  codesign --force --options runtime --entitlements Resources/Peek-passkeys.entitlements --sign "${IDENTITY:--}" "$APP"
+  cp Resources/Peek-passkeys.entitlements "$ENTITLEMENTS"
   echo "Passkeys: enabled (profile embedded)"
 else
-  codesign --force --options runtime --sign "${IDENTITY:--}" "$APP"
   echo "Passkeys: off (set PEEK_PROVISIONING_PROFILE once Apple grants the entitlement)"
 fi
+if [[ -f "$CLOUD_PROFILE" ]]; then
+  # A single profile must cover all the entitlements signed into one app.
+  PROFILE="${PEEK_PROVISIONING_PROFILE:-$CLOUD_PROFILE}"
+  PROFILE_INFO="$ICON_OUTPUT/Profile.plist"
+  security cms -D -i "$PROFILE" > "$PROFILE_INFO"
+  PROFILE_CONTAINERS="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.icloud-container-identifiers' "$PROFILE_INFO" 2>/dev/null || true)"
+  if [[ "$PROFILE_CONTAINERS" == *iCloud.app.peek.Peek* ]]; then
+    cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+    if [[ -f "$ENTITLEMENTS" ]]; then
+      /usr/libexec/PlistBuddy -c "Merge Resources/Peek-cloud.entitlements" "$ENTITLEMENTS"
+    else
+      cp Resources/Peek-cloud.entitlements "$ENTITLEMENTS"
+    fi
+    APP_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$PROFILE_INFO")"
+    TEAM_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.team-identifier' "$PROFILE_INFO")"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $APP_IDENTIFIER" "$ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM_IDENTIFIER" "$ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c 'Add :PeekCloudSync bool true' "$APP/Contents/Info.plist"
+    echo "iCloud sync: enabled"
+  fi
+fi
+if [[ -f "$ENTITLEMENTS" ]]; then SIGN_OPTIONS+=(--entitlements "$ENTITLEMENTS"); fi
+codesign "${SIGN_OPTIONS[@]}" --sign "${IDENTITY:--}" "$APP"
 echo "Signed with: ${IDENTITY:-ad-hoc}"
 du -sh "$APP"
 
@@ -52,6 +77,6 @@ if [[ "${1:-}" == "--install" ]]; then
   for _ in {1..50}; do pgrep -x Peek >/dev/null || break; sleep 0.2; done
   rm -rf /Applications/Peek.app
   cp -R "$APP" /Applications/
-  open /Applications/Peek.app
+  open -n -a /Applications/Peek.app
   echo "Installed to /Applications/Peek.app"
 fi

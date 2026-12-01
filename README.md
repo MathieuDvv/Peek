@@ -88,6 +88,20 @@ Press <kbd>⌘</kbd><kbd>K</kbd> to search open tabs, history, and browser comma
   </tr>
 </table>
 
+### Inspect and device mode
+
+Press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd> for **Inspect**, Peek's own developer tools, docked below or beside the page:
+
+- **Console** with styled `%c` output, tables, collapsed repeats, expandable objects and a prompt that completes names. Top-level `let` and `await` work, and `$0`, `$`, `$$` and `copy()` exist only in the prompt.
+- **Elements**: pick anything on the page (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd>) to see its margin, padding and content drawn over it. The sidebar shows its box, its type with a contrast grade, live `element.style`, matched rules, computed styles, CSS variables and accessibility. Double-click an attribute or text to edit it.
+- **Network**: a waterfall of every request with its timing breakdown. Requests made with `fetch` and `XMLHttpRequest` also show headers and bodies, with JSON as a tree.
+- **Performance**: live frame rate and memory, DOM size, load milestones and Web Vitals graded against web.dev thresholds.
+- **Storage**: local and session storage you can edit, and the site's cookies, including HttpOnly ones.
+
+**Device mode** (<kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>) shows the page at the size of an iPhone, Pixel, Galaxy, iPad or laptop, in a frame on a dotted stage. The page is laid out at the device's real width and scaled to fit. Phones send their mobile user agent. Rotate it, drag its edges to any size, force light or dark, or take a full-size screenshot to the clipboard and Downloads.
+
+Inspect adds its script to a tab only after you first open it there. While it's closed, that script just keeps the latest console lines. **Open Web Inspector** stays in the page's context menu for Safari's full inspector.
+
 ### AI, only if you want it
 
 One switch in **Settings › AI** turns every AI feature on or off. Off, Peek is a plain browser: Chat, Ask, Write with Chat, Peek MCP and the agents menu disappear, with their menus and shortcuts, and nothing AI-related runs or listens.
@@ -183,6 +197,18 @@ With the tab bar hidden, the window border is the drag handle and a short label 
 </details>
 
 <details open>
+<summary><b>Inspect</b></summary>
+
+| Action | Shortcut |
+| --- | --- |
+| Show or hide Inspect | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd> |
+| Open the console | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>J</kbd> |
+| Select an element on the page | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> |
+| Device mode | <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd> |
+
+</details>
+
+<details open>
 <summary><b>Ask, Quick Peek, and Little Peek</b></summary>
 
 | Action | Shortcut |
@@ -218,6 +244,7 @@ Use `/summarize`, `/tldr`, `/keypoints`, `/explain`, `/translate`, `/compare`, o
 | [`Sources/Peek/Browser`](Sources/Peek/Browser) | Browser UI, tabs, split view, and navigation |
 | [`Sources/Peek/Ask`](Sources/Peek/Ask) | Chat and page-aware Ask |
 | [`Sources/Peek/Agents`](Sources/Peek/Agents) | Peek MCP and the agents menu |
+| [`Sources/Peek/DevTools`](Sources/Peek/DevTools) | Inspect: the panel, the page probe and device mode |
 | [`Sources/Peek/Blocker`](Sources/Peek/Blocker) | Filter-list conversion to WebKit content rules |
 | [`Sources/Peek/Extensions`](Sources/Peek/Extensions) | `WKWebExtension` hosting and Chrome Web Store installs |
 | [`Resources/Peek.icon`](Resources/Peek.icon) | The Icon Composer project; its artwork comes from `scripts/icon-art.py` |

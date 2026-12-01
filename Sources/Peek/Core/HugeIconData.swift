@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 // Generated from the Hugeicons free set (stroke rounded, MIT License): https://hugeicons.com
 // Regenerate with the icon names below; each case holds the icon's 24×24 SVG body.
@@ -45,9 +45,20 @@ enum HugeIcon: String {
     case agents = "PeekAgentTerminal"
     /// The Profile tab's icon: a ticket with notched sides and a tear line.
     case ticket = "PeekTicket"
+    /// Peek Inspect: angle brackets around a cursor.
+    case inspect = "PeekInspect"
+    case phone = "PeekPhone"
+    case rotate = "PeekRotate"
+    case contrast = "PeekContrast"
+    case camera = "PeekCamera"
 
     var svgBody: String {
         switch self {
+        case .inspect: return ##"<path d="M8 7L3 12L8 17" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M16 7L21 12L16 17" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M13.5 5L10.5 19" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##
+        case .phone: return ##"<rect x="6" y="2.5" width="12" height="19" rx="3" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M10.5 5.5H13.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##
+        case .rotate: return ##"<rect x="4" y="9" width="16" height="10" rx="2.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M9 5.5H15.5A3 3 0 0 1 18.5 8.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M11 3.5L9 5.5L11 7.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##
+        case .contrast: return ##"<circle cx="12" cy="12" r="8.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M12 3.5V20.5A8.5 8.5 0 0 0 12 3.5Z" fill="#000"/>"##
+        case .camera: return ##"<path d="M3 8.5C3 7.4 3.9 6.5 5 6.5H7.5L9 4.5H15L16.5 6.5H19C20.1 6.5 21 7.4 21 8.5V17.5C21 18.6 20.1 19.5 19 19.5H5C3.9 19.5 3 18.6 3 17.5Z" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><circle cx="12" cy="13" r="3.5" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##
         case .ticket: return ##"<path d="M3 8.5C3 7.1 4.1 6 5.5 6H18.5C19.9 6 21 7.1 21 8.5V10C19.9 10 19 10.9 19 12C19 13.1 19.9 14 21 14V15.5C21 16.9 19.9 18 18.5 18H5.5C4.1 18 3 16.9 3 15.5V14C4.1 14 5 13.1 5 12C5 10.9 4.1 10 3 10V8.5Z" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M10 6V18" stroke="#000" stroke-linecap="round" stroke-dasharray="1.5 2.5" stroke-width="1.5"/>"##
         case .back: return ##"<path d="M15 6C15 6 9.00001 10.4189 9 12C8.99999 13.5812 15 18 15 18" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##
         case .forward: return ##"<path d="M9.00005 6C9.00005 6 15 10.4189 15 12C15 13.5812 9 18 9 18" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>"##

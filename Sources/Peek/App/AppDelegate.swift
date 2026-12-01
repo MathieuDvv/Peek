@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // AI extras start only when switched on in Settings › AI.
         PeekMCP.shared.updateRunning()
         AgentMonitor.shared.updateRunning()
+        if !Edition.isLegacy { PeekSync.shared.updateRunning() }
         NSApp.activate()
     }
 
@@ -385,12 +386,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func zoomIn(_ sender: Any?) { if let wv = current?.activeTab?.webView { wv.pageZoom = min(wv.pageZoom + 0.1, 3) } }
     @objc func zoomOut(_ sender: Any?) { if let wv = current?.activeTab?.webView { wv.pageZoom = max(wv.pageZoom - 0.1, 0.3) } }
     @objc func zoomReset(_ sender: Any?) { current?.activeTab?.webView.pageZoom = 1 }
-    @objc func inspect(_ sender: Any?) {
-        // The Web Inspector opens from the page's context menu ("Inspect Element").
-        let a = NSAlert()
-        a.messageText = "Right-click the page and choose Inspect Element."
-        a.runModal()
-    }
+    @objc func toggleInspect(_ sender: Any?) { current?.toggleInspect() }
+    @objc func showConsole(_ sender: Any?) { current?.showConsole() }
+    @objc func pickElement(_ sender: Any?) { current?.pickElement() }
+    @objc func toggleDeviceMode(_ sender: Any?) { current?.toggleDeviceMode() }
+    @objc func toggleInspectDock(_ sender: Any?) { current?.toggleInspectDock() }
 
     /// Settings open in a tab: an existing Settings tab is brought forward, otherwise a new tab opens.
     @objc func showSettings(_ sender: Any?) {
@@ -745,6 +745,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(rebuildSpacesMenu), name: .spacesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(rebuildSpacesMenu), name: NSWindow.didBecomeKeyNotification, object: nil)
 
+        let develop = NSMenu(title: "Develop")
+        develop.addItem(item("Show Inspect", #selector(toggleInspect(_:)), "i", [.command, .option]))
+        develop.addItem(item("Console", #selector(showConsole(_:)), "j", [.command, .option]))
+        develop.addItem(item("Select Element", #selector(pickElement(_:)), "c", [.command, .shift]))
+        develop.addItem(item("Device Mode", #selector(toggleDeviceMode(_:)), "m", [.command, .option, .shift]))
+        develop.addItem(.separator())
+        develop.addItem(item("Dock Inspect to the Right", #selector(toggleInspectDock(_:)), ""))
+        develop.addItem(item("Reload Without Cache", #selector(hardReload(_:)), ""))
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -752,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         for (title, menu) in [("Peek", appMenu), ("File", file), ("Edit", edit), ("View", view), ("History", historyMenu),
                               ("Bookmarks", bookmarksMenu),
-                              ("Tabs", tabs), ("Spaces", spacesMenu), ("Extensions", extensionsMenu), ("Window", window)] {
+                              ("Tabs", tabs), ("Spaces", spacesMenu), ("Extensions", extensionsMenu), ("Develop", develop), ("Window", window)] {
             let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             top.submenu = menu
             main.addItem(top)
@@ -775,6 +784,13 @@ extension AppDelegate: NSMenuItemValidation {
             item.title = controller.isAddressBarHidden ? "Show Address Bar" : "Hide Address Bar"
         case #selector(toggleChatFloating(_:)):
             item.title = controller.isChatFloating ? "Dock Chat" : "Float Chat"
+        case #selector(toggleInspect(_:)):
+            item.title = controller.isInspectOpen ? "Hide Inspect" : "Show Inspect"
+        case #selector(toggleDeviceMode(_:)):
+            item.state = controller.isDeviceModeOn ? .on : .off
+        case #selector(toggleInspectDock(_:)):
+            item.title = InspectPrefs.dock == .bottom ? "Dock Inspect to the Right" : "Dock Inspect to the Bottom"
+            return controller.isInspectOpen
         default:
             break
         }

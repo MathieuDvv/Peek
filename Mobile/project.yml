@@ -1,0 +1,54 @@
+name: PeekMobile
+options:
+  bundleIdPrefix: app.peek
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: PTPP79L5A4
+targets:
+  PeekMobile:
+    type: application
+    platform: iOS
+    sources:
+      - PeekMobile
+      # Peek's own icon set, shared with the Mac app.
+      - path: ../Sources/Peek/Core/PeekIcons.swift
+      - path: ../Sources/Peek/Core/HugeIconData.swift
+      - path: ../Sources/Peek/Core/Keychain.swift
+      - path: ../Sources/Peek/Blocker/ContentBlocker.swift
+      - path: ../Sources/Peek/Blocker/FilterConverter.swift
+      - path: ../Sources/Peek/Sync/SyncTransport.swift
+      - path: ../Sources/Peek/Sync/SiteCookieTransfer.swift
+      - path: ../Sources/Peek/Sync/CloudTabExchange.swift
+      # The app icon: the same Icon Composer file as the Mac app.
+      - path: ../Resources/Peek.icon
+        type: file
+        buildPhase: resources
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: ../Resources/Peek-cloud.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: app.peek.PeekMobile
+        PRODUCT_NAME: Peek
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: Peek
+    info:
+      path: PeekMobile/Info.plist
+      properties:
+        CFBundleDisplayName: Peek
+        CFBundleURLTypes:
+          - CFBundleURLName: Web site URL
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [http, https]
+        PeekCloudSync: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: Peek uses the local network to connect to Peek on your Mac.
+        NSBonjourServices: [_peek-sync._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true

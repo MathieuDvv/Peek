@@ -2,13 +2,13 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The Settings page, shown in a tab. A centered navigation at the top picks a section (General,
-/// Browsing, Privacy, AI); each section is a readable column of cards, a label on the left and one of
+/// Browsing, Privacy, AI, Sync); each section is a readable column of cards, a label on the left and one of
 /// Peek's own controls on the right, with a short explanation under a card when one helps.
 final class SettingsView: NSView {
     enum Page: Int, CaseIterable {
-        case general, browsing, privacy, ai, profile
+        case general, browsing, privacy, ai, profile, sync
         /// The sections in nav order. Peek leads with Profile and its ticket; Peek Legacy has no Profile.
-        static var shown: [Page] { Edition.isLegacy ? [.general, .browsing, .privacy, .ai] : [.profile, .general, .browsing, .privacy, .ai] }
+        static var shown: [Page] { Edition.isLegacy ? [.general, .browsing, .privacy, .ai] : [.profile, .general, .browsing, .privacy, .ai, .sync] }
         var item: SettingsNav.Item {
             switch self {
             case .profile: .init(title: "Profile", icon: .ticket)
@@ -16,6 +16,7 @@ final class SettingsView: NSView {
             case .browsing: .init(title: "Browsing", icon: .tab)
             case .privacy: .init(title: "Privacy", icon: .shieldOn)
             case .ai: .init(title: "AI", icon: .sparkles)
+            case .sync: .init(title: "Sync", icon: .phone)
             }
         }
     }
@@ -69,11 +70,27 @@ final class SettingsView: NSView {
     private let manageData = PeekButton("Manage…")
     private var websiteData: WebsiteDataWindow?
 
+    // Sync
+    private let syncStatus = Detail()
+    private let syncCode = Detail()
+    private let cloudSyncStatus = Detail()
+    private let openPhoneTab = PeekMenuButton("Open a tab from iPhone")
+    private let syncButton = PeekButton("Connect…", style: .primary)
+    private let copySyncCode = PeekButton("Copy Code")
+    private lazy var syncCodeCard = Card([
+        Row("Pairing code", detailView: syncCode, trailing: copySyncCode),
+        Row("iCloud", detailView: cloudSyncStatus, trailing: NSView()),
+        Row("Tabs on iPhone", trailing: openPhoneTab),
+    ])
+
     // AI
     private let aiSwitch = PeekSwitch("AI features")
     private let chatgptStatus = Detail()
     private let chatgptButton = PeekButton("Connect…", style: .primary)
     private let model = PeekMenuButton("Model")
+    /// ChatGPT, or Apple's on-device model (Apple Intelligence).
+    private let engine = PeekSegments(["ChatGPT", "On this Mac"], accessibility: "Answers from")
+    private let engineStatus = Detail()
     private let modelStatus = Detail()
     private let modelRefresh = PeekButton("Refresh")
     private let webSearch = PeekSwitch("Search the web when answering")
@@ -110,6 +127,9 @@ final class SettingsView: NSView {
         center.addObserver(self, selector: #selector(refreshBlocker), name: .blockerStatusDidChange, object: nil)
         center.addObserver(self, selector: #selector(refreshDefaultBrowser), name: NSApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(refreshControls), name: .agentsDidChange, object: nil)
+        if !Edition.isLegacy {
+            center.addObserver(self, selector: #selector(refreshSync), name: .peekSyncDidChange, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -158,7 +178,10 @@ final class SettingsView: NSView {
 
         configureControls()
         pages = [.general: generalPage(), .browsing: browsingPage(), .privacy: privacyPage(), .ai: aiPage()]
-        if !Edition.isLegacy { pages[.profile] = profilePage() }
+        if !Edition.isLegacy {
+            pages[.profile] = profilePage()
+            pages[.sync] = syncPage()
+        }
         for (_, view) in pages {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
@@ -193,6 +216,44 @@ final class SettingsView: NSView {
     }
 
     // MARK: Pages
+
+    private func syncPage() -> NSView {
+        syncCode.isSelectable = true
+        syncCode.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        syncButton.onPress = {
+            let sync = PeekSync.shared
+            if sync.pairing == nil { sync.enable() } else { sync.disable() }
+        }
+        copySyncCode.onPress = {
+            guard let code = PeekSync.shared.pairing?.code else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(code, forType: .string)
+        }
+        openPhoneTab.onSelect = { [weak self] index in
+            defer { self?.openPhoneTab.select(0) }
+            let tabs = PeekSync.shared.phoneTabs
+            guard tabs.indices.contains(index - 1) else { return }
+            _ = AppDelegate.shared.browsingWindow.openTab(url: tabs[index - 1].url, activate: true)
+        }
+        refreshSync()
+        return column([
+            section(nil, [Row("Connect to Peek on iPhone", detailView: syncStatus, trailing: syncButton, icon: .phone)],
+                    note: "Enter this Mac’s pairing code in Settings › Sync on iPhone. Use the same Apple Account on both devices to sync over iCloud."),
+            syncCodeCard,
+        ])
+    }
+
+    @objc private func refreshSync() {
+        let sync = PeekSync.shared
+        syncStatus.show(sync.status)
+        syncCode.show(sync.pairing?.code)
+        cloudSyncStatus.show(CloudTabExchange.available ? sync.cloudStatus : "Requires a build signed for iCloud")
+        openPhoneTab.options = [PeekMenuButton.Option(title: "Open Tab…", enabled: false)] +
+            sync.phoneTabs.map { PeekMenuButton.Option(title: String($0.title.prefix(65))) }
+        openPhoneTab.isEnabled = !sync.phoneTabs.isEmpty
+        syncButton.text = sync.pairing == nil ? "Connect…" : "Disconnect"
+        syncCodeCard.isHidden = sync.pairing == nil
+    }
 
     private func generalPage() -> NSView {
         column([
@@ -297,11 +358,12 @@ final class SettingsView: NSView {
         ], note: "Off, Peek is a plain browser: AI controls, menus and shortcuts disappear, and nothing AI-related runs or listens in the background.")
 
         let chat = section("Ask & Chat", [
+            Row("Answers from", detailView: engineStatus, trailing: engine),
             Row("ChatGPT account", detailView: chatgptStatus, trailing: chatgptButton),
             Row("Model", detailView: modelStatus, trailing: Self.pair(model, modelRefresh)),
             Row("Search the web when answering", trailing: webSearch),
             Row("Summarize pages automatically", detail: "When the Chat panel is open", trailing: summarize),
-        ], note: "Ask and Chat run on your ChatGPT plan. Auto-summary sends page text when the Chat panel is open.")
+        ], note: "Ask and Chat run on your ChatGPT plan, or on Apple's on-device model, which keeps questions and pages on this Mac but reads less of a long page and can't search the web. Auto-summary sends page text when the Chat panel is open.")
         let agents = section("Agents", [
             Row("Show agents in the toolbar", detail: "Claude Code and Codex sessions on this Mac", trailing: agentsSwitch),
             Row("Let agents use Peek (MCP)", detailView: mcpStatus, trailing: mcpSwitch),
@@ -425,6 +487,10 @@ final class SettingsView: NSView {
             self.refreshControls()
         }
         chatgptButton.onPress = { [weak self] in self?.toggleChatGPT() }
+        engine.onSelect = { [weak self] i in
+            Prefs.aiModel = i == 1 ? .onDevice : .chatGPT
+            self?.refreshChatGPT()
+        }
         model.onSelect = { i in
             let models = ChatGPTAccount.shared.cachedModels
             if models.indices.contains(i) { ChatGPTAccount.shared.model = models[i].slug }
@@ -514,6 +580,10 @@ final class SettingsView: NSView {
     // MARK: ChatGPT
 
     private func refreshChatGPT() {
+        engine.select(Prefs.aiModel == .onDevice ? 1 : 0)
+        engineStatus.show(Prefs.aiModel == .onDevice
+                          ? (OnDeviceModel.unavailableReason ?? "Apple Intelligence, on this Mac")
+                          : "Your ChatGPT plan")
         let acct = ChatGPTAccount.shared
         let connected = acct.isConnected
         chatgptButton.text = connected ? "Disconnect" : "Connect…"
