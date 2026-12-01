@@ -1,0 +1,100 @@
+:root {
+  color-scheme: dark;
+  background: #000;
+  color: #f4f4f5;
+  font: 16px / 1.6 system-ui, sans-serif;
+}
+
+body { margin: 0; }
+
+a {
+  color: inherit;
+  text-underline-offset: .24em;
+}
+
+a:hover { color: #fff; }
+
+:where(a, button):focus-visible {
+  outline: 1px solid #fff;
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+
+.landing {
+  display: grid;
+  min-height: 100svh;
+  grid-template-rows: 1fr auto;
+}
+
+.stage {
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+}
+
+.globe,
+.globe-fallback {
+  width: min(74vw, 52svh, 30rem);
+  aspect-ratio: 1;
+}
+
+.globe {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.globe canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.globe-fallback { object-fit: cover; }
+
+footer {
+  padding: .5rem max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  color: #a7a7ad;
+  font-size: .875rem;
+}
+
+footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: clamp(.875rem, 5vw, 1.75rem);
+}
+
+footer a {
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+footer a:hover { text-decoration: underline; }
+
+.info {
+  box-sizing: border-box;
+  width: min(100%, 41rem);
+  margin-inline: auto;
+  padding: clamp(2rem, 8vw, 5rem) 1.25rem 3rem;
+}
+
+.info h1 {
+  margin-block: 1.5rem .75rem;
+  font-size: clamp(2rem, 8vw, 3.25rem);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+
+.info h2 {
+  margin-block: 2rem .5rem;
+  font-size: 1.125rem;
+}
+
+.info p {
+  margin-block: .5rem 1rem;
+  color: #b6b6bc;
+}
