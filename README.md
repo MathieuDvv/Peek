@@ -6,6 +6,8 @@
 
 <p align="center"><strong>A native macOS browser for keeping your place on the web.</strong></p>
 
+<p align="center"><a href="https://mathieudvv.github.io/Peek/">Peek website and TestFlight</a></p>
+
 <p align="center">
   <img alt="macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white">
   <img alt="Swift 6.2" src="https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white">
