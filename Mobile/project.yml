@@ -57,6 +57,8 @@ targets:
             CFBundleURLSchemes: [http, https]
         PeekCloudSync: true
         NSSupportsLiveActivities: true
+        # Only the operating system's encryption (HTTPS, Network framework TLS, CloudKit): exempt.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSLocalNetworkUsageDescription: Peek uses the local network to connect to Peek on your Mac.
