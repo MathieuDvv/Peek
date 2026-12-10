@@ -1,4 +1,5 @@
 import Observation
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -12,12 +13,15 @@ final class MobileExtensions: NSObject {
         let name: String
         let archive: Bool
         var enabled: Bool
+        /// The Chrome Web Store ID, or the Mac's ID, it came from: what tells "already here" apart.
+        var source: String?
     }
 
     struct Import: Identifiable {
         let id: String
         let archive: Bool
         let webExtension: WKWebExtension
+        var source: String?
 
         var name: String { webExtension.displayName ?? "Web Extension" }
         var permissions: String {
@@ -37,6 +41,12 @@ final class MobileExtensions: NSObject {
     private(set) var issues: [String: String] = [:]
     private(set) var activeExtensions: [String: WKWebExtensionContext] = [:]
     var popup: Popup?
+    /// An extension waiting for the person to confirm its permissions (from the Web Store page or the Mac).
+    var pending: Import?
+    /// What went wrong preparing the last one.
+    var importError: String?
+    /// Sources being fetched right now.
+    private(set) var fetching: Set<String> = []
     @ObservationIgnored weak var browser: Browser?
     @ObservationIgnored private var restored = false
 
@@ -74,6 +84,66 @@ final class MobileExtensions: NSObject {
         }
     }
 
+    func isInstalled(source: String) -> Bool { installed.contains { $0.source == source } }
+
+    /// Fetches an extension from the Chrome Web Store (a store link or its 32-letter ID), as Chrome does.
+    func prepareStoreImport(_ input: String) async throws -> Import {
+        guard let storeID = CRX.storeID(from: input) else {
+            throw Failure("That isn’t a Chrome Web Store link.")
+        }
+        fetching.insert(storeID)
+        defer { fetching.remove(storeID) }
+        var request = URLRequest(url: CRX.storeURL(for: storeID))
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+                         forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
+            throw Failure("The Chrome Web Store didn’t send this extension.")
+        }
+        return try await unpack(try CRX.zipPayload(of: data), source: storeID)
+    }
+
+    /// Brings over one of the Mac's extensions: store ones come fresh from the store, others as the Mac's files.
+    func prepareMacImport(_ ext: MacExtension, sync: SyncLink) async throws -> Import {
+        if ext.fromStore, let store = try? await prepareStoreImport(ext.id) {
+            return store
+        }
+        fetching.insert(ext.id)
+        defer { fetching.remove(ext.id) }
+        return try await unpack(try await sync.fetchExtension(ext.id), source: ext.id)
+    }
+
+    /// Imports and asks before installing; the confirmation is shown wherever `pending` is watched.
+    func offer(_ work: @escaping () async throws -> Import) {
+        Task {
+            do { pending = try await work() } catch { importError = error.localizedDescription }
+        }
+    }
+
+    private func unpack(_ zip: Data, source: String) async throws -> Import {
+        let id = UUID().uuidString.lowercased()
+        let folder = package(id, archive: false)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try await Task.detached { try ZipReader.extract(zip, to: folder) }.value
+            guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("manifest.json").path) else {
+                throw Failure("The package has no manifest.")
+            }
+            CRX.adjustManifest(in: folder)
+            CRX.applyCompatibilityShims(in: folder)
+            let webExtension = try await WKWebExtension(resourceBaseURL: folder)
+            return Import(id: id, archive: false, webExtension: webExtension, source: source)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    struct Failure: LocalizedError {
+        let errorDescription: String?
+        init(_ text: String) { errorDescription = text }
+    }
+
     private func stage(_ source: URL, id: String) throws -> (archive: Bool, destination: URL) {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
@@ -101,7 +171,9 @@ final class MobileExtensions: NSObject {
     }
 
     func install(_ pending: Import) {
-        let item = Installed(id: pending.id, name: pending.name, archive: pending.archive, enabled: true)
+        // Bringing one over again replaces the copy that's here.
+        if let source = pending.source, let old = installed.first(where: { $0.source == source }) { try? remove(old.id) }
+        let item = Installed(id: pending.id, name: pending.name, archive: pending.archive, enabled: true, source: pending.source)
         installed.append(item)
         save()
         load(pending.webExtension, for: item)
@@ -131,6 +203,13 @@ final class MobileExtensions: NSObject {
         installed.removeAll { $0.id == id }
         issues[id] = nil
         save()
+    }
+
+    /// The extension's options page, if it has one.
+    func optionsURL(for id: String) -> URL? { activeExtensions[id]?.optionsPageURL }
+
+    func icon(for id: String) -> UIImage? {
+        activeExtensions[id]?.webExtension.icon(for: CGSize(width: 64, height: 64))
     }
 
     func actions(for tab: PageTab) -> [(String, WKWebExtensionContext)] {
@@ -169,6 +248,7 @@ final class MobileExtensions: NSObject {
             try controller.load(context)
             activeExtensions[item.id] = context
             issues[item.id] = webExtension.errors.first?.localizedDescription
+            context.loadBackgroundContent { _ in }
         } catch {
             issues[item.id] = error.localizedDescription
         }
@@ -211,4 +291,37 @@ extension PageTab: WKWebExtensionTab {
     func title(for context: WKWebExtensionContext) -> String? { isPrivate ? nil : title }
     func url(for context: WKWebExtensionContext) -> URL? { isPrivate ? nil : url }
     func isSelected(for context: WKWebExtensionContext) -> Bool { MobileExtensions.shared.browser?.everydayActive === self }
+}
+
+/// Asks before an extension goes in (with what it may touch), and says when one couldn't be brought over.
+/// Applied where it can show: the browser when nothing covers it, Settings while that's open.
+struct ExtensionPrompts: ViewModifier {
+    let extensions: MobileExtensions
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Add “\(extensions.pending?.name ?? "")”?",
+                   isPresented: Binding(get: { active && extensions.pending != nil },
+                                        set: { if !$0, let p = extensions.pending { extensions.discard(p); extensions.pending = nil } })) {
+                Button("Cancel", role: .cancel) {
+                    if let p = extensions.pending { extensions.discard(p) }
+                    extensions.pending = nil
+                }
+                Button("Add") {
+                    if let p = extensions.pending { extensions.install(p) }
+                    extensions.pending = nil
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+            } message: {
+                let permissions = extensions.pending?.permissions ?? ""
+                Text(permissions.isEmpty ? "It asks for no special access." : "It can use:\n\(permissions)")
+            }
+            .alert("Couldn’t add the extension", isPresented: Binding(get: { active && extensions.importError != nil },
+                                                                     set: { if !$0 { extensions.importError = nil } })) {
+                Button("OK") { extensions.importError = nil }
+            } message: {
+                Text(extensions.importError ?? "")
+            }
+    }
 }

@@ -34,8 +34,12 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
@@ -43,9 +47,21 @@
 	<array>
 		<string>_peek-sync._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you visit can ask to use the camera.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Peek uses the local network to connect to Peek on your Mac.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you visit can ask for your location.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites you visit can ask to use the microphone.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Peek saves images from websites to your photo library.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>PeekCloudSync</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>

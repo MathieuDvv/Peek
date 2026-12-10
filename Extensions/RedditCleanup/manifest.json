@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Reddit Cleanup",
+  "version": "1.0.0",
+  "description": "Removes Reddit’s app promo and restores page scrolling.",
+  "content_scripts": [
+    {
+      "matches": ["*://*.reddit.com/*"],
+      "js": ["cleanup.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

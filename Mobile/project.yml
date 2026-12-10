@@ -10,12 +10,15 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: PTPP79L5A4
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "2"
 targets:
   PeekMobile:
     type: application
     platform: iOS
     sources:
       - PeekMobile
+      - Shared
       # Peek's own icon set, shared with the Mac app.
       - path: ../Sources/Peek/Core/PeekIcons.swift
       - path: ../Sources/Peek/Core/HugeIconData.swift
@@ -25,13 +28,20 @@ targets:
       - path: ../Sources/Peek/Sync/SyncTransport.swift
       - path: ../Sources/Peek/Sync/SiteCookieTransfer.swift
       - path: ../Sources/Peek/Sync/CloudTabExchange.swift
+      - path: ../Sources/Peek/Sync/CookieSync.swift
+      - path: ../Sources/Peek/Extensions/CRX.swift
+      - path: ../Sources/Peek/Extensions/ZipReader.swift
       # The app icon: the same Icon Composer file as the Mac app.
       - path: ../Resources/Peek.icon
         type: file
         buildPhase: resources
+    dependencies:
+      # Draws the downloads Live Activity.
+      - target: PeekWidgets
+        embed: true
     settings:
       base:
-        CODE_SIGN_ENTITLEMENTS: ../Resources/Peek-cloud.entitlements
+        CODE_SIGN_ENTITLEMENTS: ../Resources/Peek-mobile-browser.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: app.peek.PeekMobile
         PRODUCT_NAME: Peek
         TARGETED_DEVICE_FAMILY: "1"
@@ -46,9 +56,40 @@ targets:
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [http, https]
         PeekCloudSync: true
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSLocalNetworkUsageDescription: Peek uses the local network to connect to Peek on your Mac.
         NSBonjourServices: [_peek-sync._tcp]
+        # Downloads land in Documents/Downloads, shown in Files under On My iPhone › Peek.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # What sites may ask for, as in Safari: video calls, voice notes, maps, saving images.
+        NSCameraUsageDescription: Websites you visit can ask to use the camera.
+        NSMicrophoneUsageDescription: Websites you visit can ask to use the microphone.
+        NSLocationWhenInUseUsageDescription: Websites you visit can ask for your location.
+        NSPhotoLibraryAddUsageDescription: Peek saves images from websites to your photo library.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # A browser opens plain http:// sites (marked Not Secure in the notch), as Safari does.
+          NSAllowsArbitraryLoadsInWebContent: true
+
+  PeekWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - PeekWidgets
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.peek.PeekMobile.Widgets
+        PRODUCT_NAME: PeekWidgets
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+    info:
+      path: PeekWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Peek
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

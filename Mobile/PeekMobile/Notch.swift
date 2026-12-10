@@ -9,9 +9,9 @@ nonisolated struct NotchShape: Shape {
     var flareWidth: CGFloat
     var flareHeight: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(corner, flareHeight) }
-        set { corner = newValue.first; flareHeight = newValue.second }
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(corner, AnimatablePair(flareWidth, flareHeight)) }
+        set { corner = newValue.first; flareWidth = newValue.second.first; flareHeight = newValue.second.second }
     }
 
     func path(in rect: CGRect) -> Path {
@@ -55,12 +55,15 @@ struct Notch: View {
     let openTabs: () -> Void
 
     @State private var showOptions = false
+    /// The controls fade in once the shape has arrived (from the command bar, or at launch).
+    @State private var contentShown = false
 
     private static let rowHeight: CGFloat = 34
-    private static let urlHeight: CGFloat = 48
+    private static let urlHeight: CGFloat = 42
     private static let pillHeight: CGFloat = 18
-    private static let flare: CGFloat = 22
-    private static let flareHeight: CGFloat = 16
+    /// The feet: open, a deep sweep into the edge; shrunk to the pill, the small ones it always had.
+    private var flare: CGFloat { collapsed ? 22 : 32 }
+    private var flareHeight: CGFloat { collapsed ? 10 : 24 }
 
     /// The home gesture still owns the bottom edge. Keep the main tap targets above the indicator.
     static func clearance(_ bottomInset: CGFloat) -> CGFloat {
@@ -84,7 +87,7 @@ struct Notch: View {
     private func maxWidth(_ screen: CGFloat) -> CGFloat {
         let corner = Self.displayCorner > 0 ? Self.displayCorner : (bottomInset > 0 ? screen * 0.14 : 0)
         let sideInset = showsURL && !collapsed ? max(8, corner * 0.6) : corner * 1.15
-        return max(0, min(showsURL ? 360 : 320, screen - 2 * (sideInset + Self.flare)))
+        return max(0, min(showsURL ? 316 : 290, screen - 2 * (sideInset + flare)))
     }
     private static let optionsHeight: CGFloat = 48
 
@@ -104,31 +107,55 @@ struct Notch: View {
                 if showOptions {
                     options
                         .frame(height: Self.optionsHeight)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(.blurRise)
                 }
-                if collapsed { pill } else { line }
+                if collapsed { pill.transition(.blurFade) } else { line.transition(.blurFade) }
             }
+            .opacity(contentShown ? 1 : 0)
+            .blur(radius: contentShown ? 0 : 6)
             // Touches and swipes only over the controls, never in the home indicator strip below them.
             .contentShape(Rectangle())
             .gesture(drag)
-            .padding(.horizontal, Self.flare)
-            .frame(width: width + Self.flare * 2, height: height, alignment: .top)
+            .padding(.horizontal, flare)
+            .frame(width: width + flare * 2, height: height, alignment: .top)
             .background {
-                NotchShape(corner: collapsed ? 12 : 18, flareWidth: Self.flare,
-                           flareHeight: collapsed ? 10 : Self.flareHeight)
+                NotchShape(corner: collapsed ? 12 : 17, flareWidth: flare, flareHeight: flareHeight)
                     .fill(.black)
+                    .overlay(alignment: .top) { progressLine }
                     .matchedGeometryEffect(id: "promptBackground", in: space)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .frame(height: height)
-        .animation(.spring(duration: 0.4, bounce: 0.18), value: collapsed)
-        .animation(.spring(duration: 0.4, bounce: 0.18), value: showOptions)
+        .animation(Motion.notch, value: collapsed)
+        .animation(Motion.notch, value: showOptions)
+        .animation(Motion.snappy, value: tab.isSecure)
         .onChange(of: tab.barCollapsed) { _, now in if now { showOptions = false } }
+        .onAppear {
+            withAnimation(Motion.fade.delay(0.14)) { contentShown = true }
+        }
         .sensoryFeedback(.selection, trigger: showOptions)
     }
 
     // MARK: States
+
+    /// How far the page has loaded: a hairline of light along the notch's top edge.
+    private var progressLine: some View {
+        let loading = tab.isLoading && tab.url != nil && !collapsed
+        return GeometryReader { g in
+            let inset = flare + 16
+            let track = max(0, g.size.width - inset * 2)
+            Capsule()
+                .fill(LinearGradient(colors: [.white.opacity(0.35), .white], startPoint: .leading, endPoint: .trailing))
+                .frame(width: track * max(0.06, tab.progress), height: 2)
+                .offset(x: inset, y: 1)
+                .opacity(loading ? 1 : 0)
+                .animation(.easeOut(duration: 0.25), value: tab.progress)
+                .animation(.easeOut(duration: loading ? 0.1 : 0.45), value: loading)
+        }
+        .frame(height: 3)
+        .allowsHitTesting(false)
+    }
 
     /// Collapsed: where you are, and nothing else.
     private var pill: some View {
@@ -152,31 +179,38 @@ struct Notch: View {
     private var line: some View {
         HStack(spacing: 7) {
             if tab.isPrivate {
-                PeekIcon(.incognito, size: 16).foregroundStyle(Look.secondary)
+                PeekIcon(.incognito, size: 15).foregroundStyle(Look.secondary)
             } else if browser.isOnMac(tab) {
                 LiveDot()
+            }
+            if showsURL, !tab.isSecure {
+                Image(systemName: "lock.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    .transition(.blurFade)
+                    .accessibilityLabel("Not secure")
             }
             address
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .modifier(NotchAddressGesture(edit: editAddress, ask: askAction))
-            MetalButton(size: showsURL ? 34 : 26, action: openTabs) {
-                Text("\(browser.tabs.count)").font(.system(size: showsURL ? 13 : 11, weight: .semibold, design: .monospaced))
+            MetalButton(size: showsURL ? 29 : 25, action: openTabs) {
+                Text("\(browser.tabs.count)").font(.system(size: showsURL ? 12 : 11, weight: .semibold, design: .monospaced))
             }
             .matchedTransitionSource(id: "tabs", in: space)
             .accessibilityLabel("Tabs")
         }
-        .padding(.leading, 16)
-        .padding(.trailing, showsURL ? 8 : 5)
+        .padding(.leading, 14)
+        .padding(.trailing, showsURL ? 7 : 5)
         .frame(height: showsURL ? Self.urlHeight : Self.rowHeight)
     }
 
     private var address: Text {
         guard let url = tab.url else {
-            return Text("Search or enter address").font(.system(size: 14)).foregroundStyle(Look.tertiary)
+            return Text("Search or enter address").font(.system(size: 13.5)).foregroundStyle(Look.tertiary)
         }
-        let host = Text(url.displayHost + "/").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-        let title = Text(" " + tab.title).font(.system(size: 15)).foregroundStyle(Look.secondary)
+        let host = Text(url.displayHost + "/").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white)
+        let title = Text(" " + tab.title).font(.system(size: 13.5)).foregroundStyle(Look.secondary)
         return Text("\(host)\(title)")
     }
 
@@ -238,14 +272,30 @@ struct Notch: View {
             .onEnded { value in
                 let dx = value.translation.width, dy = value.translation.height
                 if abs(dx) > abs(dy) {
-                    if dx < -50 { browser.selectAdjacent(1) } else if dx > 50 { browser.selectAdjacent(-1) }
+                    let delta = dx < -50 ? 1 : dx > 50 ? -1 : 0
+                    if delta != 0, browser.hasAdjacent(delta) { slide(to: delta); return }
                 } else if dy < -24 {
                     if collapsed { tab.barCollapsed = false } else { showOptions = true }
                 } else if dy > 24 {
                     if showOptions { showOptions = false } else if tab.url != nil { tab.barCollapsed = true }
                 }
-                withAnimation(.spring(duration: 0.35, bounce: 0.2)) { swipe = 0 }
+                withAnimation(Motion.snappy) { swipe = 0 }
             }
+    }
+
+    /// The page slides off the way you swiped and the next one comes in from the other side.
+    private func slide(to delta: Int) {
+        let distance: CGFloat = 140
+        withAnimation(.easeIn(duration: 0.11)) { swipe = delta > 0 ? -distance : distance }
+        Task {
+            try? await Task.sleep(for: .milliseconds(110))
+            browser.selectAdjacent(delta)
+            var jump = Transaction()
+            jump.disablesAnimations = true
+            withTransaction(jump) { swipe = delta > 0 ? distance : -distance }
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(Motion.snappy) { swipe = 0 }
+        }
     }
 }
 

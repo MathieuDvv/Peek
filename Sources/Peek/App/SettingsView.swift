@@ -77,10 +77,12 @@ final class SettingsView: NSView {
     private let openPhoneTab = PeekMenuButton("Open a tab from iPhone")
     private let syncButton = PeekButton("Connect…", style: .primary)
     private let copySyncCode = PeekButton("Copy Code")
+    private let syncCookies = PeekSwitch("Share sign-ins with iPhone")
     private lazy var syncCodeCard = Card([
         Row("Pairing code", detailView: syncCode, trailing: copySyncCode),
         Row("iCloud", detailView: cloudSyncStatus, trailing: NSView()),
         Row("Tabs on iPhone", trailing: openPhoneTab),
+        Row("Share sign-ins", detail: "Keeps cookies in step with your iPhone while it’s nearby", trailing: syncCookies),
     ])
 
     // AI
@@ -234,6 +236,11 @@ final class SettingsView: NSView {
             let tabs = PeekSync.shared.phoneTabs
             guard tabs.indices.contains(index - 1) else { return }
             _ = AppDelegate.shared.browsingWindow.openTab(url: tabs[index - 1].url, activate: true)
+        }
+        syncCookies.isOn = Prefs.syncCookies
+        syncCookies.onChange = { on in
+            Prefs.syncCookies = on
+            PeekSync.shared.updateCookieSync()
         }
         refreshSync()
         return column([

@@ -9,19 +9,28 @@
 /* Begin PBXBuildFile section */
 		0502DE7AB2B234BF2D5EF0B9 /* HugeIconData.swift in Sources */ = {isa = PBXBuildFile; fileRef = E22877FAD632E024AAD1E4FB /* HugeIconData.swift */; };
 		069A3538A75F9CCECC649D6A /* CommandOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5C564DC5237493C5AFE9DA /* CommandOverlay.swift */; };
+		08181FE847048361EA5958DC /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35FE458B6ABAC0F4005015CB /* DownloadsView.swift */; };
+		11571C48A2466E75E4D9A5CC /* DownloadActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBFB8CEFD9D94C62C580A688 /* DownloadActivityAttributes.swift */; };
 		28212EC5E411BD42545ED4CD /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5923F91F928685E442F906F1 /* Browser.swift */; };
+		3986E3A8ECB870A18A9776CD /* ZipReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A527D0A8234ED0AC899F84 /* ZipReader.swift */; };
 		3E7BA0F5181333AE487D2D6B /* SyncTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B5110BEBE22D43DE3D733E2 /* SyncTransport.swift */; };
 		422F1F34C25244BAE145502A /* CloudTabExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0D9165E7442DBADF753353 /* CloudTabExchange.swift */; };
 		44665DC94578784E601999EC /* ScrollSpot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3F32C294B9EF89A3CAB6E9 /* ScrollSpot.swift */; };
+		4CCE4CAAA491142A84083F08 /* DownloadActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBFB8CEFD9D94C62C580A688 /* DownloadActivityAttributes.swift */; };
+		4D3AE66C1CBC39E384A7CFA3 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 542116B3892EC74B61FF6A82 /* Downloads.swift */; };
 		583142A74FD3BDA4734915C3 /* PeekIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8F287DB27CB74B8C88FE66 /* PeekIcons.swift */; };
+		60B64EA2FEF22D6242AE854D /* CRX.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB330C6B067613C2701033BC /* CRX.swift */; };
 		615ECD335206D32CB6EAEBA9 /* FilterConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98BCD05E898757DE47C86492 /* FilterConverter.swift */; };
 		644F7A0386340A031ED26B51 /* SyncLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F4FAC28EDBC509EBB6A2B1 /* SyncLink.swift */; };
 		6AA2F72A69848E2E7616C978 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F5ABE5C7FA001D57AC08E22 /* Keychain.swift */; };
+		6AF9BB6DAB4AABB7C0F00D43 /* MobileHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE2B273267F2F9BADE9D383 /* MobileHistory.swift */; };
 		7006BF0A2BCBF5DA12CADE23 /* NewTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19E46D9C4889DE59ED1FAB9 /* NewTabView.swift */; };
 		7A4A28BD8D4F1C136A5F2D5C /* Ask.swift in Sources */ = {isa = PBXBuildFile; fileRef = C350F0D638E96766F0C9CFD3 /* Ask.swift */; };
 		7D2BBC0A8E6FA58C168F3F74 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D1A79A7714884C902376210 /* SettingsScreen.swift */; };
 		7F8D614D8D7AA13E653F0C88 /* BrowserScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD5BC92F1809D97A9085B5E0 /* BrowserScreen.swift */; };
+		842343889AE2567386E3AEDD /* PeekWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D87AFAA448FB1A174AD04A7 /* PeekWidgets.swift */; };
 		84F8D688211A70E904EBE07C /* PeekIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22FBE87A0A5FC01263CEAD64 /* PeekIcon.swift */; };
+		8DCD4FD356DF0CEAC591F0CA /* PeekWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F54D535E0B82EC2771B2B503 /* PeekWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		99DF0FCD7956BCECF0B54697 /* ContentBlocker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B45E6D06A15FDEAED20D05B /* ContentBlocker.swift */; };
 		9E9BD794EE22334864D722A6 /* Peek.icon in Resources */ = {isa = PBXBuildFile; fileRef = 552C5D5A8B50024FE70C39BE /* Peek.icon */; };
 		B6C7E756EC2D6E26666366AD /* MobileExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119FB3BB91B348C4B5F44289 /* MobileExtensions.swift */; };
@@ -32,41 +41,88 @@
 		D955A9BDCE6C53226453C8DD /* PageTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACCFFCE99CBD163BACA2521 /* PageTab.swift */; };
 		E02500FC3D4D535FB5AA35FC /* MobileBlockerPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50B63EC7E6093AE48283C00E /* MobileBlockerPreferences.swift */; };
 		E9137C190DC7BA4A165389C1 /* TabsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF61A05FF37D58E52283D30E /* TabsScreen.swift */; };
+		F762530D3072BB93E41E4447 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108395886E34B2AD8E72A5F8 /* HistoryView.swift */; };
+		FA6C999A58EBAC1CDD159A5E /* CookieSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2A27C02418EBE76CAE422B /* CookieSync.swift */; };
 		FFE03B0218EA792E766F36D8 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01B17A8856B247BF5D5BB34D /* Settings.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		F68F536925D49B98BE415B12 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61A73AB199C3F18FAD3FE58C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E6D0C6658C24A64A51083D4;
+			remoteInfo = PeekWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		16083996BFAE588C80CF98BC /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				8DCD4FD356DF0CEAC591F0CA /* PeekWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		01B17A8856B247BF5D5BB34D /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		108395886E34B2AD8E72A5F8 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		119FB3BB91B348C4B5F44289 /* MobileExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileExtensions.swift; sourceTree = "<group>"; };
 		1D8F287DB27CB74B8C88FE66 /* PeekIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeekIcons.swift; sourceTree = "<group>"; };
 		22FBE87A0A5FC01263CEAD64 /* PeekIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeekIcon.swift; sourceTree = "<group>"; };
+		35FE458B6ABAC0F4005015CB /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
+		3735391F34A1824128C07FEF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		3CDB9721942A69AC7C834D3A /* Notch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notch.swift; sourceTree = "<group>"; };
 		3D1A79A7714884C902376210 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		44F4FAC28EDBC509EBB6A2B1 /* SyncLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncLink.swift; sourceTree = "<group>"; };
+		49A527D0A8234ED0AC899F84 /* ZipReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipReader.swift; sourceTree = "<group>"; };
 		4B45E6D06A15FDEAED20D05B /* ContentBlocker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentBlocker.swift; sourceTree = "<group>"; };
 		4B5110BEBE22D43DE3D733E2 /* SyncTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTransport.swift; sourceTree = "<group>"; };
 		4B92CFD7FA86A82C4C2A589E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		50B63EC7E6093AE48283C00E /* MobileBlockerPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBlockerPreferences.swift; sourceTree = "<group>"; };
+		542116B3892EC74B61FF6A82 /* Downloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Downloads.swift; sourceTree = "<group>"; };
 		552C5D5A8B50024FE70C39BE /* Peek.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Peek.icon; sourceTree = "<group>"; };
 		57820FE61404A4C5A31BCE4E /* SiteCookieTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteCookieTransfer.swift; sourceTree = "<group>"; };
 		5923F91F928685E442F906F1 /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
+		5FE2B273267F2F9BADE9D383 /* MobileHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileHistory.swift; sourceTree = "<group>"; };
+		6F2A27C02418EBE76CAE422B /* CookieSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CookieSync.swift; sourceTree = "<group>"; };
 		6F5ABE5C7FA001D57AC08E22 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		7D3BD379E432F9F53FA1F1BF /* PeekMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PeekMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		86881BC915A9262CA12FFF0B /* OnDeviceAsk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceAsk.swift; sourceTree = "<group>"; };
+		8D87AFAA448FB1A174AD04A7 /* PeekWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeekWidgets.swift; sourceTree = "<group>"; };
 		98BCD05E898757DE47C86492 /* FilterConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterConverter.swift; sourceTree = "<group>"; };
 		9A5C564DC5237493C5AFE9DA /* CommandOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandOverlay.swift; sourceTree = "<group>"; };
 		9F3F32C294B9EF89A3CAB6E9 /* ScrollSpot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollSpot.swift; sourceTree = "<group>"; };
 		AD5BC92F1809D97A9085B5E0 /* BrowserScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserScreen.swift; sourceTree = "<group>"; };
 		C350F0D638E96766F0C9CFD3 /* Ask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ask.swift; sourceTree = "<group>"; };
+		CBFB8CEFD9D94C62C580A688 /* DownloadActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadActivityAttributes.swift; sourceTree = "<group>"; };
 		CF61A05FF37D58E52283D30E /* TabsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabsScreen.swift; sourceTree = "<group>"; };
 		D1486004585B30EB8246E265 /* Look.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Look.swift; sourceTree = "<group>"; };
 		E22877FAD632E024AAD1E4FB /* HugeIconData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HugeIconData.swift; sourceTree = "<group>"; };
+		EB330C6B067613C2701033BC /* CRX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CRX.swift; sourceTree = "<group>"; };
 		EE0D9165E7442DBADF753353 /* CloudTabExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudTabExchange.swift; sourceTree = "<group>"; };
 		F19E46D9C4889DE59ED1FAB9 /* NewTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewTabView.swift; sourceTree = "<group>"; };
+		F54D535E0B82EC2771B2B503 /* PeekWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PeekWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		FACCFFCE99CBD163BACA2521 /* PageTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageTab.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		0A2A35ADF78B4D2154B6A469 /* Extensions */ = {
+			isa = PBXGroup;
+			children = (
+				EB330C6B067613C2701033BC /* CRX.swift */,
+				49A527D0A8234ED0AC899F84 /* ZipReader.swift */,
+			);
+			name = Extensions;
+			path = ../Sources/Peek/Extensions;
+			sourceTree = "<group>";
+		};
 		4C9016CD9138FA8E32C08EE4 /* Blocker */ = {
 			isa = PBXGroup;
 			children = (
@@ -77,22 +133,43 @@
 			path = ../Sources/Peek/Blocker;
 			sourceTree = "<group>";
 		};
+		52BC71DE59869C07B5ED3F96 /* PeekWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				3735391F34A1824128C07FEF /* Info.plist */,
+				8D87AFAA448FB1A174AD04A7 /* PeekWidgets.swift */,
+			);
+			path = PeekWidgets;
+			sourceTree = "<group>";
+		};
 		6B95F296F3262DECEAA64E6B = {
 			isa = PBXGroup;
 			children = (
 				4C9016CD9138FA8E32C08EE4 /* Blocker */,
 				BF57D15953983416A60AC908 /* Core */,
+				0A2A35ADF78B4D2154B6A469 /* Extensions */,
 				A3A237F277F79CB879870D0B /* PeekMobile */,
+				52BC71DE59869C07B5ED3F96 /* PeekWidgets */,
 				FDBD6F9867BE391A6ECE7C1E /* Resources */,
+				7CA63858477F247ABDCF1471 /* Shared */,
 				9474BE0DD37D621073690EE9 /* Sync */,
 				DBA261BAF5648436384E5779 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		7CA63858477F247ABDCF1471 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				CBFB8CEFD9D94C62C580A688 /* DownloadActivityAttributes.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		9474BE0DD37D621073690EE9 /* Sync */ = {
 			isa = PBXGroup;
 			children = (
 				EE0D9165E7442DBADF753353 /* CloudTabExchange.swift */,
+				6F2A27C02418EBE76CAE422B /* CookieSync.swift */,
 				57820FE61404A4C5A31BCE4E /* SiteCookieTransfer.swift */,
 				4B5110BEBE22D43DE3D733E2 /* SyncTransport.swift */,
 			);
@@ -107,10 +184,14 @@
 				5923F91F928685E442F906F1 /* Browser.swift */,
 				AD5BC92F1809D97A9085B5E0 /* BrowserScreen.swift */,
 				9A5C564DC5237493C5AFE9DA /* CommandOverlay.swift */,
+				542116B3892EC74B61FF6A82 /* Downloads.swift */,
+				35FE458B6ABAC0F4005015CB /* DownloadsView.swift */,
+				108395886E34B2AD8E72A5F8 /* HistoryView.swift */,
 				4B92CFD7FA86A82C4C2A589E /* Info.plist */,
 				D1486004585B30EB8246E265 /* Look.swift */,
 				50B63EC7E6093AE48283C00E /* MobileBlockerPreferences.swift */,
 				119FB3BB91B348C4B5F44289 /* MobileExtensions.swift */,
+				5FE2B273267F2F9BADE9D383 /* MobileHistory.swift */,
 				F19E46D9C4889DE59ED1FAB9 /* NewTabView.swift */,
 				3CDB9721942A69AC7C834D3A /* Notch.swift */,
 				86881BC915A9262CA12FFF0B /* OnDeviceAsk.swift */,
@@ -140,6 +221,7 @@
 			isa = PBXGroup;
 			children = (
 				7D3BD379E432F9F53FA1F1BF /* PeekMobile.app */,
+				F54D535E0B82EC2771B2B503 /* PeekWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -156,16 +238,35 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0E6D0C6658C24A64A51083D4 /* PeekWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC77FE3AC423AE48D7C4A9C0 /* Build configuration list for PBXNativeTarget "PeekWidgets" */;
+			buildPhases = (
+				A38139614C5B66F4BBC02E1A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PeekWidgets;
+			packageProductDependencies = (
+			);
+			productName = PeekWidgets;
+			productReference = F54D535E0B82EC2771B2B503 /* PeekWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		B17C16A73B9FCAFE041345BD /* PeekMobile */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = D9638AB5B76AA4B0329461B9 /* Build configuration list for PBXNativeTarget "PeekMobile" */;
 			buildPhases = (
 				34F17F4AF05A56FCFE1D66B7 /* Sources */,
 				92AA34F8345E9A2F9F705EA9 /* Resources */,
+				16083996BFAE588C80CF98BC /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A122A1273A4CFABB19034CF8 /* PBXTargetDependency */,
 			);
 			name = PeekMobile;
 			packageProductDependencies = (
@@ -183,6 +284,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					0E6D0C6658C24A64A51083D4 = {
+						DevelopmentTeam = PTPP79L5A4;
+						ProvisioningStyle = Automatic;
+					};
 					B17C16A73B9FCAFE041345BD = {
 						DevelopmentTeam = PTPP79L5A4;
 						ProvisioningStyle = Automatic;
@@ -204,6 +309,7 @@
 			projectRoot = "";
 			targets = (
 				B17C16A73B9FCAFE041345BD /* PeekMobile */,
+				0E6D0C6658C24A64A51083D4 /* PeekWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -227,15 +333,22 @@
 				7A4A28BD8D4F1C136A5F2D5C /* Ask.swift in Sources */,
 				28212EC5E411BD42545ED4CD /* Browser.swift in Sources */,
 				7F8D614D8D7AA13E653F0C88 /* BrowserScreen.swift in Sources */,
+				60B64EA2FEF22D6242AE854D /* CRX.swift in Sources */,
 				422F1F34C25244BAE145502A /* CloudTabExchange.swift in Sources */,
 				069A3538A75F9CCECC649D6A /* CommandOverlay.swift in Sources */,
 				99DF0FCD7956BCECF0B54697 /* ContentBlocker.swift in Sources */,
+				FA6C999A58EBAC1CDD159A5E /* CookieSync.swift in Sources */,
+				4CCE4CAAA491142A84083F08 /* DownloadActivityAttributes.swift in Sources */,
+				4D3AE66C1CBC39E384A7CFA3 /* Downloads.swift in Sources */,
+				08181FE847048361EA5958DC /* DownloadsView.swift in Sources */,
 				615ECD335206D32CB6EAEBA9 /* FilterConverter.swift in Sources */,
+				F762530D3072BB93E41E4447 /* HistoryView.swift in Sources */,
 				0502DE7AB2B234BF2D5EF0B9 /* HugeIconData.swift in Sources */,
 				6AA2F72A69848E2E7616C978 /* Keychain.swift in Sources */,
 				C690CD67352AC5CCC70CB040 /* Look.swift in Sources */,
 				E02500FC3D4D535FB5AA35FC /* MobileBlockerPreferences.swift in Sources */,
 				B6C7E756EC2D6E26666366AD /* MobileExtensions.swift in Sources */,
+				6AF9BB6DAB4AABB7C0F00D43 /* MobileHistory.swift in Sources */,
 				7006BF0A2BCBF5DA12CADE23 /* NewTabView.swift in Sources */,
 				B81409B83AA89FD1A0D5B55A /* Notch.swift in Sources */,
 				CB99943A777CD18825FC3A6B /* OnDeviceAsk.swift in Sources */,
@@ -249,17 +362,35 @@
 				644F7A0386340A031ED26B51 /* SyncLink.swift in Sources */,
 				3E7BA0F5181333AE487D2D6B /* SyncTransport.swift in Sources */,
 				E9137C190DC7BA4A165389C1 /* TabsScreen.swift in Sources */,
+				3986E3A8ECB870A18A9776CD /* ZipReader.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A38139614C5B66F4BBC02E1A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				11571C48A2466E75E4D9A5CC /* DownloadActivityAttributes.swift in Sources */,
+				842343889AE2567386E3AEDD /* PeekWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A122A1273A4CFABB19034CF8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0E6D0C6658C24A64A51083D4 /* PeekWidgets */;
+			targetProxy = F68F536925D49B98BE415B12 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0E7712AB2168D0BAA04DF407 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Peek;
-				CODE_SIGN_ENTITLEMENTS = "../Resources/Peek-cloud.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "../Resources/Peek-mobile-browser.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PeekMobile/Info.plist;
@@ -309,6 +440,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = PTPP79L5A4;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -322,6 +454,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -334,11 +467,29 @@
 			};
 			name = Release;
 		};
+		4FD62FBA62443E13D638A822 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PeekWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.peek.PeekMobile.Widgets;
+				PRODUCT_NAME = PeekWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		DA3602A04208FC734BF3D74C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Peek;
-				CODE_SIGN_ENTITLEMENTS = "../Resources/Peek-cloud.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "../Resources/Peek-mobile-browser.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PeekMobile/Info.plist;
@@ -388,6 +539,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = PTPP79L5A4;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -407,6 +559,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -419,6 +572,24 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
+		};
+		EB374B7D6A9EB8E962CCCA42 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PeekWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.peek.PeekMobile.Widgets;
+				PRODUCT_NAME = PeekWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
@@ -437,6 +608,15 @@
 			buildConfigurations = (
 				DA3602A04208FC734BF3D74C /* Debug */,
 				0E7712AB2168D0BAA04DF407 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EC77FE3AC423AE48D7C4A9C0 /* Build configuration list for PBXNativeTarget "PeekWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FD62FBA62443E13D638A822 /* Debug */,
+				EB374B7D6A9EB8E962CCCA42 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

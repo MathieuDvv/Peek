@@ -24,6 +24,7 @@ final class PeekSync {
     private var clients: [ObjectIdentifier: SyncSocket] = [:]
     private var names: [ObjectIdentifier: String] = [:]
     private var siteApprovals: Set<ObjectIdentifier> = []
+    private var cookieSyncs: [ObjectIdentifier: CookieSync] = [:]
     private var timer: Timer?
     private var lastState: Data?
     private var lastScroll: (id: String, y: Double, anchor: String)?
@@ -151,6 +152,7 @@ final class PeekSync {
         client.onClose = { [weak self] in
             guard let self else { return }
             self.clients[id] = nil
+            self.cookieSyncs.removeValue(forKey: id)?.stop()
             self.asks.removeValue(forKey: id)?.values.forEach { $0.cancel() }
             if self.names.removeValue(forKey: id) != nil { self.notify() }
             if !self.clients.values.contains(where: \.isReady) {
@@ -284,9 +286,18 @@ final class PeekSync {
             let id = ObjectIdentifier(client)
             if names[id] == nil { frontWindow?.announce("\(name) is in sync") }
             names[id] = String(name.prefix(80))
+            startCookieSync(for: client)
             notify()
         case "siteSignIn":
             approveSiteTransfer(message, from: client)
+        case CookieSync.messageType:
+            cookieSyncs[ObjectIdentifier(client)]?.receive(message)
+        case "extensions":
+            sendExtensionList(to: client)
+        case "extensionPackage":
+            sendExtensionPackage(message, to: client)
+        case CookieSync.requestType:
+            if let sync = cookieSyncs[ObjectIdentifier(client)] { sync.shareAgain() } else { startCookieSync(for: client) }
         case "library":
             if let data = try? JSONSerialization.data(withJSONObject: ["type": "library", "library": libraryState()]) {
                 client.send(data)
@@ -319,6 +330,68 @@ final class PeekSync {
             }
         default: break
         }
+    }
+
+    // MARK: Extensions
+
+    /// What's installed here, so the phone can offer to bring it over.
+    private func sendExtensionList(to client: SyncSocket) {
+        let items: [[String: Any]] = ExtensionManager.shared.installed.map {
+            ["id": $0.id, "name": $0.name, "fromStore": $0.fromStore, "enabled": $0.enabled]
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["type": "extensions", "items": items]) { client.send(data) }
+    }
+
+    /// One extension's files, zipped, for the phone to install (it asks the person first).
+    private func sendExtensionPackage(_ message: [String: Any], to client: SyncSocket) {
+        guard let id = message["id"] as? String,
+              let ext = ExtensionManager.shared.installed.first(where: { $0.id == id }) else { return }
+        let folder = URL(fileURLWithPath: ext.path, isDirectory: true)
+        Task { @MainActor in
+            var reply: [String: Any] = ["type": "extensionPackage", "id": id]
+            if let zip = await Self.zip(folder), zip.count <= 12_000_000 {
+                reply["zip"] = zip.base64EncodedString()
+            } else {
+                reply["error"] = "Couldn’t pack “\(ext.name)” on the Mac."
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: reply) { client.send(data) }
+        }
+    }
+
+    private nonisolated static func zip(_ folder: URL) async -> Data? {
+        await Task.detached {
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+            defer { try? FileManager.default.removeItem(at: out) }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            p.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", folder.path, out.path]
+            guard (try? p.run()) != nil else { return nil }
+            p.waitUntilExit()
+            return p.terminationStatus == 0 ? try? Data(contentsOf: out) : nil
+        }.value
+    }
+
+    // MARK: Cookies
+
+    /// Turns cookie sharing on or off for every connected iPhone, following the setting.
+    func updateCookieSync() {
+        if Prefs.syncCookies {
+            for (id, client) in clients where names[id] != nil { startCookieSync(for: client) }
+        } else {
+            cookieSyncs.values.forEach { $0.stop() }
+            cookieSyncs = [:]
+        }
+    }
+
+    private func startCookieSync(for client: SyncSocket) {
+        let id = ObjectIdentifier(client)
+        guard Prefs.syncCookies, cookieSyncs[id] == nil else { return }
+        let sync = CookieSync(store: WKWebsiteDataStore.default().httpCookieStore, winsConflicts: true) { [weak client] message in
+            guard let client, let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+            client.send(data)
+        }
+        cookieSyncs[id] = sync
+        sync.start(share: true)
     }
 
     private func approveSiteTransfer(_ message: [String: Any], from client: SyncSocket) {

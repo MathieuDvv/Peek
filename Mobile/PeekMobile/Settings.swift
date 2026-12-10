@@ -10,6 +10,7 @@ enum Settings {
         static let askModel = "askModel"
         static let ticketName = "ticketName"
         static let firstLaunch = "firstLaunch"
+        static let syncCookies = "syncCookies"
     }
 
     enum SearchEngine: String, CaseIterable, Identifiable {
@@ -50,6 +51,8 @@ enum Settings {
     }
 
     static var shrinkNotch: Bool { bool(Key.shrinkNotch, default: true) }
+    /// Sign-ins (everyday cookies) stay in step with the Mac while it's nearby.
+    static var syncCookies: Bool { bool(Key.syncCookies, default: true) }
     /// One switch for every AI feature, like Settings › AI on the Mac.
     static var aiEnabled: Bool { bool(Key.aiEnabled, default: true) }
     static var askModel: String { UserDefaults.standard.string(forKey: Key.askModel) ?? "auto" }

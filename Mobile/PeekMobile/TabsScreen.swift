@@ -1,18 +1,22 @@
 import SwiftUI
 
-/// Tabs on both devices. What the Mac shows this second comes first, live, then pins, this phone's tabs
-/// as pictures of their pages, and the Mac's others.
+/// Tabs on both devices: this phone's as pictures of their pages, then the Mac's as a compact list (what it
+/// shows this second first, live, then its pins and the rest).
 struct TabsScreen: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
     let openCommand: () -> Void
     @State private var settingsPage: SettingsScreen.Page?
+    /// History or Downloads, over the tabs; nil shows the tabs (everyday or private).
+    @State private var panel: Mode?
+    private var showHistory: Bool { panel == .history }
+    @State private var historyQuery = ""
+    @State private var confirmClear = false
 
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         let sync = browser.sync
-        let others = sync.tabs.filter { !$0.front && !$0.pinned }
         ZStack(alignment: .bottom) {
             Vignette().ignoresSafeArea()
 
@@ -20,18 +24,25 @@ struct TabsScreen: View {
                 header
                 ScrollView {
                     VStack(alignment: .leading, spacing: 26) {
-                        if browser.isPrivate {
-                            phoneGrid
+                        if panel == .history {
+                            HistoryView(done: { dismiss() }, query: $historyQuery)
+                                .transition(.blurFade)
+                        } else if panel == .downloads {
+                            DownloadsView().transition(.blurFade)
+                        } else if browser.isPrivate {
+                            phoneGrid.transition(.blurFade)
                         } else {
-                            everyday(sync: sync, others: others)
+                            everyday(sync: sync).transition(.blurFade)
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 110)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .animation(.spring(duration: 0.35), value: browser.isPrivate)
+            .animation(Motion.morph, value: browser.isPrivate)
+            .animation(Motion.morph, value: panel)
 
             bottomBar
         }
@@ -40,15 +51,29 @@ struct TabsScreen: View {
     }
 
     private enum Mode: String, CaseIterable {
-        case tabs = "Tabs", privateTabs = "Private"
-        var icon: HugeIcon { self == .tabs ? .tab : .incognito }
+        case tabs = "Tabs", privateTabs = "Private", history = "History", downloads = "Downloads"
+        var icon: HugeIcon {
+            switch self {
+            case .tabs: .tab
+            case .privateTabs: .incognito
+            case .history: .clock
+            case .downloads: .download
+            }
+        }
     }
+
+    private var mode: Mode { panel ?? (browser.isPrivate ? .privateTabs : .tabs) }
 
     private var header: some View {
         PeekScreenHeader {
-            PeekSectionPicker(items: Mode.allCases, selection: browser.isPrivate ? .privateTabs : .tabs,
-                              title: \.rawValue, icon: \.icon, compact: false) {
-                browser.setPrivate($0 == .privateTabs)
+            PeekSectionPicker(items: Mode.allCases, selection: mode,
+                              title: \.rawValue, icon: \.icon, compact: false, iconOnlyUnselected: true) {
+                if $0 == .history || $0 == .downloads {
+                    panel = $0
+                } else {
+                    panel = nil
+                    browser.setPrivate($0 == .privateTabs)
+                }
             }
         } trailing: {
             MetalButton(size: 40, action: { settingsPage = .profile }) {
@@ -62,70 +87,100 @@ struct TabsScreen: View {
         ForEach(browser.tabs) { tab in
             PhoneTabCard(tab: tab, active: tab.id == browser.activeID, onMac: browser.isOnMac(tab),
                          select: { browser.select(tab); dismiss() },
-                         close: { withAnimation(.spring(duration: 0.3)) { browser.close(tab) } })
+                         close: { withAnimation(Motion.snappy) { browser.close(tab) } })
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
         }
     }
 
     private var phoneGrid: some View {
         LazyVGrid(columns: columns, spacing: 10) { phoneTabs }
+            .animation(Motion.snappy, value: browser.tabs.map(\.id))
             .accessibilityElement(children: .contain)
             .accessibilityLabel(browser.isPrivate ? "Private tabs" : "Tabs on iPhone")
     }
 
-    private var separator: some View {
-        Rectangle()
-            .fill(Look.hairline)
-            .frame(width: 56, height: 1)
-            .frame(maxWidth: .infinity)
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func everyday(sync: SyncLink, others: [MacTab]) -> some View {
-        if let front = sync.front {
-            LiveMacCard(tab: front, done: { dismiss() })
-            separator
-        }
-        if !sync.pins.isEmpty {
-            pinGrid(sync.pins)
-            separator
-        }
+    /// This phone's tabs, then the Mac's as a compact list among them: what it shows now (live, to follow),
+    /// its pins, then the rest.
+    @ViewBuilder private func everyday(sync: SyncLink) -> some View {
         phoneGrid
-        if !others.isEmpty {
-            separator
-            VStack(spacing: 0) {
-                ForEach(others) { tab in
-                    Button { browser.open(tab); dismiss() } label: { MacTabRow(tab: tab) }
+        let mac = (sync.front.map { [$0] } ?? []) + sync.pins.filter { !$0.front } + sync.tabs.filter { !$0.front && !$0.pinned }
+        if !mac.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    PeekIcon(.phone, size: 12)
+                    Text("On \(sync.device)").monoLabel(10)
+                    Spacer()
+                    Text("\(mac.count)").font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .foregroundStyle(Look.secondary)
+                .padding(.horizontal, 14)
+                VStack(spacing: 0) {
+                    ForEach(mac) { tab in
+                        Button { browser.open(tab); dismiss() } label: {
+                            MacTabRow(tab: tab, progress: tab.front ? sync.scroll[tab.id]?.y : nil,
+                                      follow: tab.front && sync.connected ? { browser.follow(); dismiss() } : nil)
+                        }
                         .buttonStyle(.plain)
-                    if tab.id != others.last?.id {
-                        Rectangle().fill(Look.hairline).frame(height: 0.5).padding(.leading, 50)
+                        if tab.id != mac.last?.id {
+                            Rectangle().fill(Look.hairline).frame(height: 0.5).padding(.leading, 50)
+                        }
                     }
                 }
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Look.card))
             }
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Look.card))
+            .padding(.top, 6)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Tabs on \(sync.device)")
         }
     }
 
-    private func pinGrid(_ pins: [MacTab]) -> some View {
-        let rowCapacity = 4
-        return VStack(spacing: 8) {
-            ForEach(Array(stride(from: 0, to: pins.count, by: rowCapacity)), id: \.self) { start in
-                HStack(spacing: 8) {
-                    ForEach(pins[start..<min(start + rowCapacity, pins.count)]) { pin in
-                        Button { browser.open(pin); dismiss() } label: { PinTile(tab: pin) }
-                            .buttonStyle(PressStyle())
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pinned tabs")
-    }
-
-    /// The same bar as Quick Peek: a new tab starts by typing.
+    /// The same bar as Quick Peek: a new tab starts by typing. On History, clearing it.
     private var bottomBar: some View {
             HStack(spacing: 8) {
+                if showHistory {
+                    Button { confirmClear = true } label: {
+                        HStack(spacing: 10) {
+                            PeekIcon(.delete, size: 20)
+                            Text("Clear history").font(.system(size: 16, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(browser.history.entries.isEmpty ? Look.tertiary : Look.secondary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 50)
+                        .background(Capsule().fill(.black))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(browser.history.entries.isEmpty)
+                    .transition(.blurFade)
+                    .confirmationDialog("Clear history on this iPhone", isPresented: $confirmClear, titleVisibility: .visible) {
+                        Button("The last hour", role: .destructive) { clear(since: Date().addingTimeInterval(-3600)) }
+                        Button("Today", role: .destructive) { clear(since: Calendar.current.startOfDay(for: Date())) }
+                        Button("All history", role: .destructive) { clear(since: nil) }
+                    } message: {
+                        Text("Cookies and the Mac’s history stay as they are.")
+                    }
+                } else if panel == .downloads {
+                    Button {
+                        // The Files app, opened on Peek's Downloads folder.
+                        if let url = URL(string: "shareddocuments://" + Downloads.folder.path(percentEncoded: true)) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            PeekIcon(.folder, size: 20)
+                            Text("Show in Files").font(.system(size: 16, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(Look.secondary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 50)
+                        .background(Capsule().fill(.black))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+                    }
+                    .buttonStyle(PressStyle())
+                    .transition(.blurFade)
+                } else {
                 Button {
                     browser.newTab()
                     dismiss()
@@ -143,6 +198,8 @@ struct TabsScreen: View {
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
                 }
                 .buttonStyle(PressStyle())
+                .transition(.blurFade)
+                }
                 MetalButton(size: 50, action: { dismiss() }) {
                     PeekIcon(.chevronDown, size: 23)
                 }
@@ -150,88 +207,14 @@ struct TabsScreen: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            .animation(Motion.morph, value: panel)
     }
 
-}
-
-/// The Mac's front tab, this second: framed in its site's color like the Mac window, its title set like
-/// the Profile ticket, and a rail showing how far down the Mac is.
-struct LiveMacCard: View {
-    @Environment(Browser.self) private var browser
-    let tab: MacTab
-    let done: () -> Void
-
-    var body: some View {
-        let progress = browser.sync.scroll[tab.id]?.y ?? 0
-        let color = tab.color ?? UIColor(red: 0.15, green: 0.15, blue: 0.16, alpha: 1)
-        let ink = color.ink
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(tab.host).monoLabel(10).foregroundStyle(ink.opacity(0.7))
-                    Text(tab.title.uppercased()).font(Look.display(28)).foregroundStyle(ink)
-                        .lineLimit(3).minimumScaleFactor(0.7)
-                }
-                Spacer(minLength: 0)
-                // How far down the Mac is, live.
-                GeometryReader { g in
-                    ZStack(alignment: .top) {
-                        Capsule().fill(ink.opacity(0.15)).frame(width: 3)
-                        Capsule().fill(ink).frame(width: 3, height: 22)
-                            .offset(y: (g.size.height - 22) * progress)
-                            .animation(.linear(duration: 0.15), value: progress)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(width: 10, height: 92)
-            }
-            .padding(16)
-
-            HStack(spacing: 8) {
-                Text("\(Int((progress * 100).rounded()))% read").monoLabel(10).foregroundStyle(ink.opacity(0.7))
-                Spacer()
-                Button("Open here") { browser.open(tab); done() }
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-                    .padding(.horizontal, 14).frame(height: 36)
-                    .overlay(Capsule().strokeBorder(ink.opacity(0.3)))
-                if browser.sync.connected {
-                    MetalCapsule(action: { browser.follow(); done() }) {
-                        HStack(spacing: 6) {
-                            LiveDot()
-                            Text("Follow")
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
-        }
-        .background(shape.fill(Color(color)))
-        .overlay(MetalRim(shape: shape, width: 2))
+    private func clear(since date: Date?) {
+        withAnimation(Motion.snappy) { browser.history.clear(since: date) }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
-}
 
-struct PinTile: View {
-    let tab: MacTab
-    var body: some View {
-        let color = tab.color ?? .darkGray
-        RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(color))
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .overlay {
-                if let data = tab.icon, let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .frame(width: 24, height: 24)
-                } else {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(color.ink)
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(.white.opacity(0.1)))
-            .accessibilityLabel(tab.title)
-    }
 }
 
 /// A phone tab as a small Peek window: the site's color as the frame, a picture of the page inside.
@@ -298,18 +281,48 @@ struct PhoneTabCard: View {
     }
 }
 
+/// A Mac tab as one line: its icon in its site's color, title and host; the front one live, with Follow.
 struct MacTabRow: View {
     let tab: MacTab
+    /// How far down the Mac is, for the tab it shows now.
+    var progress: Double?
+    var follow: (() -> Void)?
+
     var body: some View {
         let color = tab.color ?? .darkGray
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(color)).frame(width: 26, height: 26)
-                .overlay(PeekIcon(.tab, size: 15).foregroundStyle(color.ink))
-            Text(tab.title).font(.system(size: 15)).foregroundStyle(.white).lineLimit(1)
-            Spacer()
-            PeekIcon(.arrowUpRight, size: 16).foregroundStyle(Look.tertiary)
+                .overlay {
+                    if let data = tab.icon, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFit().frame(width: 15, height: 15)
+                    } else {
+                        PeekIcon(.tab, size: 15).foregroundStyle(color.ink)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tab.title.isEmpty ? tab.host : tab.title).font(.system(size: 14.5)).foregroundStyle(.white).lineLimit(1)
+                HStack(spacing: 5) {
+                    if tab.front { LiveDot() }
+                    if tab.pinned { Image(systemName: "pin.fill").font(.system(size: 8.5)) }
+                    Text(tab.host).lineLimit(1)
+                    if let progress { Text("· \(Int((progress * 100).rounded()))%") }
+                }
+                .font(.system(size: 11.5)).foregroundStyle(Look.tertiary)
+            }
+            Spacer(minLength: 6)
+            if let follow {
+                Button(action: follow) {
+                    Text("Follow").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 11).frame(height: 28)
+                        .background(Capsule().fill(.black))
+                        .overlay(MetalRim(shape: Capsule(), width: 1))
+                }
+                .buttonStyle(PressStyle())
+            } else {
+                PeekIcon(.arrowUpRight, size: 15).foregroundStyle(Look.tertiary)
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 12).padding(.vertical, 9)
         .contentShape(Rectangle())
     }
 }

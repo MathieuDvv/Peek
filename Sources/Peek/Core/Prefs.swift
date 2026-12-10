@@ -69,6 +69,12 @@ enum Prefs {
         set { d.set(newValue, forKey: "hideAddressBar") }
     }
 
+    /// Everyday cookies (sign-ins) are kept in step with paired iPhones over the nearby connection.
+    static var syncCookies: Bool {
+        get { flag("syncCookies", default: true) }
+        set { d.set(newValue, forKey: "syncCookies") }
+    }
+
     /// The new tab button follows the last tab instead of sitting at the tab strip's right edge.
     static var newTabButtonAfterTabs: Bool {
         get { flag("newTabButtonAfterTabs", default: false) }

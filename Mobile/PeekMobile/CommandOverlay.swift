@@ -29,6 +29,9 @@ struct CommandOverlay: View {
     }
     @State private var suggestions: [String] = []
     @FocusState private var focused: Bool
+    /// The bar's shape arrives first (it's the notch, moving); the dimming, rows and text follow it in.
+    @State private var shown = false
+    @State private var contentShown = false
 
     private struct Row: Identifiable {
         let id = UUID()
@@ -45,27 +48,30 @@ struct CommandOverlay: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.45)
+            Color.black.opacity(shown ? 0.45 : 0)
                 .ignoresSafeArea()
                 .onTapGesture(perform: close)
-                .transition(.opacity)
 
             VStack(spacing: 8) {
                 let rows = self.rows
-                if !rows.isEmpty {
+                if contentShown, !rows.isEmpty {
                     ViewThatFits(in: .vertical) {
                         rowsList(rows)
                         ScrollView { rowsList(rows) }
                     }
                     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Look.card))
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Look.hairline))
-                    .animation(.easeOut(duration: 0.15), value: suggestions)
+                    .animation(Motion.fade, value: suggestions)
+                    .transition(.blurRise)
                 }
                 bar
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 6)
-            .transition(.opacity)
+        }
+        .onAppear {
+            withAnimation(Motion.morph) { shown = true }
+            withAnimation(Motion.morph.delay(0.09)) { contentShown = true }
         }
         .environment(\.colorScheme, .dark)
         // Focus once the bar is on screen: asking during the insertion is ignored on a device.
@@ -99,11 +105,24 @@ struct CommandOverlay: View {
     }
 
     private var bar: some View {
+        barContent
+            .opacity(contentShown ? 1 : 0)
+            .blur(radius: contentShown ? 0 : 6)
+            .frame(height: 50)
+            .background {
+                Capsule()
+                    .fill(.black)
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(contentShown ? 0.1 : 0)))
+                    .matchedGeometryEffect(id: "promptBackground", in: chrome)
+            }
+    }
+
+    private var barContent: some View {
         HStack(spacing: 8) {
             if canAsk {
                 // Search or Ask, like Quick Peek's Tab key.
                 Button {
-                    withAnimation(.spring(duration: 0.3)) {
+                    withAnimation(Motion.snappy) {
                         if !asking, query == originalAddress { query = "" }
                         asking.toggle()
                     }
@@ -137,13 +156,6 @@ struct CommandOverlay: View {
         }
         .padding(.leading, canAsk ? 7 : 20)
         .padding(.trailing, 7)
-        .frame(height: 50)
-        .background {
-            Capsule()
-                .fill(.black)
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
-                .matchedGeometryEffect(id: "promptBackground", in: chrome)
-        }
     }
 
     private var placeholder: String {
@@ -200,6 +212,21 @@ struct CommandOverlay: View {
                 rows.append(Row(icon: .sparkles, title: browser.active.url == nil ? "Ask" : "Ask about this page",
                                 keepsOpen: true) { asking = true })
             }
+            if browser.active.url != nil {
+                rows.append(Row(icon: .search, title: "Find on page") {
+                    let tab = browser.active
+                    Task { try? await Task.sleep(for: .milliseconds(380)); tab.findOnPage() }
+                })
+            }
+            if !browser.isPrivate, let url = browser.active.url, url.host == "chromewebstore.google.com",
+               let storeID = CRX.storeID(from: url.absoluteString) {
+                let installed = browser.extensions.isInstalled(source: storeID)
+                rows.append(Row(icon: .puzzle, title: installed ? "Update in Peek" : "Add to Peek",
+                                detail: "Install this extension on iPhone") {
+                    let extensions = browser.extensions
+                    extensions.offer { try await extensions.prepareStoreImport(storeID) }
+                })
+            }
             rows.append(Row(icon: .add, title: "New tab") { browser.newTab() })
             if mac { rows.append(contentsOf: libraryCommands(sync)) }
             if !actions.isEmpty {
@@ -228,11 +255,19 @@ struct CommandOverlay: View {
         }
         rows = Array(rows.prefix(2))
         if mac {
-            let marked = sync.bookmarks.filter { $0.matches(q) }
-            let bookmarkedURLs = Set(marked.map(\.url))
+            // Pages you've been to on this iPhone first, then the Mac's bookmarks and history.
+            let here = browser.history.entries.lazy.filter { $0.matches(q) }.prefix(2)
+            for entry in here {
+                rows.append(Row(icon: .clock, title: entry.name, detail: "History · \(entry.url.displayHost)") {
+                    browser.go(entry.url.absoluteString)
+                })
+            }
+            let seen = Set(here.map(\.url))
+            let marked = sync.bookmarks.filter { $0.matches(q) && !seen.contains($0.url) }
+            let bookmarkedURLs = Set(marked.map(\.url)).union(seen)
             let visited = sync.history.filter { $0.matches(q) && !bookmarkedURLs.contains($0.url) }
             rows.append(contentsOf: marked.prefix(2).map { libraryRow($0, bookmark: true) })
-            rows.append(contentsOf: visited.prefix(max(0, 4 - rows.count)).map { libraryRow($0, bookmark: false) })
+            rows.append(contentsOf: visited.prefix(max(0, 5 - rows.count)).map { libraryRow($0, bookmark: false) })
         }
         for s in suggestions.prefix(6 - rows.count) {
             rows.append(Row(icon: .search, title: s) { browser.go(s) })
@@ -297,6 +332,6 @@ struct CommandOverlay: View {
 
     private func close() {
         focused = false
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.1)) { isPresented = false }
+        withAnimation(reduceMotion ? nil : Motion.morph) { isPresented = false }
     }
 }

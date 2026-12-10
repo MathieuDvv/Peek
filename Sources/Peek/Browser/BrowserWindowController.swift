@@ -1480,9 +1480,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Extensions
 
+    private var toolbarExtensionContexts: [WKWebExtensionContext] {
+        guard !isPrivateWindow else { return [] }
+        return ExtensionManager.shared.sortedContexts.filter { context in
+            let manifest = context.webExtension.manifest
+            return ["action", "browser_action", "page_action"].contains { manifest[$0] is [String: Any] }
+        }
+    }
+
     @objc func refreshExtensionButtons() {
         let manager = ExtensionManager.shared
-        let contexts = isPrivateWindow ? [] : manager.sortedContexts
+        let contexts = toolbarExtensionContexts
         extensionButtons.removeAll()
         // Every toolbar on screen shows the pinned extensions for its own tab; popups anchor to the active one.
         for (tab, bar) in visibleBars {
@@ -1529,7 +1537,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let manager = ExtensionManager.shared
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for context in manager.sortedContexts where !manager.isPinned(context.uniqueIdentifier) {
+        for context in toolbarExtensionContexts where !manager.isPinned(context.uniqueIdentifier) {
             let name = context.webExtension.displayName ?? "Extension"
             let item = menu.addItem(withTitle: name, action: #selector(runUnpinnedExtension(_:)), keyEquivalent: "")
             item.target = self

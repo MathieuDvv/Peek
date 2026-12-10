@@ -38,6 +38,11 @@ struct BrowserScreen: View {
         tab.url == nil ? .black : (tab.color ?? Look.noColorFrame)
     }
 
+    /// The strip the notch sits in: the color of the page's foot.
+    private var footer: UIColor {
+        tab.url == nil ? .black : (tab.bottomColor ?? tab.color ?? Look.noColorFrame)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             content(bottomInset: proxy.safeAreaInsets.bottom)
@@ -50,30 +55,39 @@ struct BrowserScreen: View {
                 // Top to bottom, under the status bar and the bar; clear of side insets (a camera column).
                 .ignoresSafeArea(edges: [.top, .bottom])
                 .offset(x: swipe)
-                // The status bar sits on the site's color, like the bar below.
+                .opacity(1 - min(0.5, abs(swipe) / 320))
+                // The status bar sits on the color of the page's top; the notch's strip on its foot's.
                 .overlay(alignment: .top) {
                     if tab.url != nil { Color(frame).ignoresSafeArea(edges: .top).frame(height: 0) }
                 }
 
             VStack(spacing: 8) {
-                LinkBanner()
-                // On a new tab, what the Mac is reading sits just above the bar, one tap from following it.
-                if tab.url == nil, !browser.isPrivate, let front = browser.sync.front {
-                    ContinueCard(tab: front)
-                        .padding(.horizontal, 10)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
                 if !showCommand {
+                    LinkBanner()
+                    // On a new tab, what the Mac is reading sits just above the bar, one tap from following it.
+                    if tab.url == nil, !browser.isPrivate, let front = browser.sync.front {
+                        ContinueCard(tab: front)
+                            .padding(.horizontal, 10)
+                            .transition(.blurRise)
+                    }
+                    if let download = browser.downloads.finished {
+                        DownloadCard(download: download)
+                            .padding(.horizontal, 10)
+                            .transition(.blurRise)
+                    }
+                    // The notch itself never fades: its black shape is the one that becomes the command bar
+                    // and comes back from it (matchedGeometryEffect), so it just hands over.
                     Notch(space: space, bottomInset: bottomInset, swipe: $swipe,
                           editAddress: { openCommand(editing: tab.url) }, openAsk: { openCommand(asking: true) },
                           openTabs: openTabs)
-                        .transition(.opacity)
+                        .transition(.identity)
                 }
             }
             // The bar sits down in the home indicator's strip instead of stacking on top of it.
             .ignoresSafeArea(edges: .bottom)
             .ignoresSafeArea(.keyboard)
-            .opacity(showCommand || browser.ask != nil ? 0 : 1)
+            .animation(Motion.morph, value: browser.downloads.finished?.id)
+            .opacity(browser.ask != nil ? 0 : 1)
             .allowsHitTesting(!showCommand && browser.ask == nil)
             .accessibilityHidden(showCommand || browser.ask != nil)
 
@@ -81,17 +95,28 @@ struct BrowserScreen: View {
                 CommandOverlay(isPresented: $showCommand, ask: commandStartsInAsk, editing: addressToEdit,
                                chrome: space, openSafari: presentSafari)
                     .zIndex(1)
+                    // In: the notch's shape becomes the bar and the rest blurs in around it. Out: it all fades
+                    // over the notch's shape travelling back down.
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .background(Color(frame).ignoresSafeArea())
         .animation(.easeOut(duration: 0.3), value: tab.color)
-        .animation(.spring(duration: 0.35), value: browser.mode)
+        .animation(.easeOut(duration: 0.3), value: tab.bottomColor)
+        .animation(Motion.morph, value: browser.mode)
         .preferredColorScheme(frame.isDark ? .dark : .light)
         .sheet(isPresented: Binding(get: { browser.ask != nil }, set: { if !$0 { browser.ask = nil } })) {
             if let session = browser.ask { AnswerSheet(session: session) }
         }
         .sheet(item: Binding(get: { browser.extensions.popup }, set: { browser.extensions.popup = $0 })) { popup in
             ExtensionPopupView(controller: popup.controller)
+        }
+        .modifier(ExtensionPrompts(extensions: browser.extensions, active: !showTabs))
+        .alert("Download failed", isPresented: Binding(get: { browser.downloads.failure != nil },
+                                                         set: { if !$0 { browser.downloads.failure = nil } })) {
+            Button("OK") { browser.downloads.failure = nil }
+        } message: {
+            Text(browser.downloads.failure ?? "")
         }
         .alert("Copy Mac Sign-in", isPresented: Binding(get: { browser.sync.siteTransferMessage != nil },
                                                            set: { if !$0 { browser.sync.siteTransferMessage = nil } })) {
@@ -109,9 +134,14 @@ struct BrowserScreen: View {
         if tab.url == nil {
             NewTabView(openCommand: { openCommand() })
         } else {
-            // The page scrolls right down to the bar: only the bar's own height is held back.
-            WebViewHost(webView: tab.webView,
-                        bottomInset: max(0, Notch.height(collapsed: tab.barCollapsed, showsURL: true, bottomInset: bottomInset) - bottomInset))
+            let notchHeight = Notch.height(collapsed: tab.barCollapsed, showsURL: true, bottomInset: bottomInset)
+            let reserved = tab.hasBottomOverlay && !showCommand && browser.ask == nil ? notchHeight : 0
+            // Normal pages scroll under the notch. A bottom overlay needs room for its controls above it.
+            WebViewHost(webView: tab.webView, bottomInset: reserved > 0 ? 0 : max(0, notchHeight - bottomInset))
+                .padding(.bottom, reserved)
+                .background(alignment: .bottom) {
+                    if reserved > 0 { Color(footer).frame(height: reserved) }
+                }
                 .id(tab.id)
         }
     }
@@ -119,7 +149,8 @@ struct BrowserScreen: View {
     private func openCommand(asking: Bool = false, editing: URL? = nil) {
         commandStartsInAsk = asking
         addressToEdit = editing
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.12)) { showCommand = true }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        withAnimation(reduceMotion ? nil : Motion.morph) { showCommand = true }
     }
 
     private func presentSafari(_ url: URL) {
@@ -138,6 +169,43 @@ struct BrowserScreen: View {
     }
 }
 
+/// A finished download, just above the bar: share or open it, or put it away.
+private struct DownloadCard: View {
+    @Environment(Browser.self) private var browser
+    let download: Downloads.Finished
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PeekIcon(.download, size: 20).foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Downloaded").monoLabel(9.5).foregroundStyle(Look.secondary)
+                Text(download.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            ShareLink(item: download.file) {
+                Text("Open").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(Capsule().fill(.black))
+                    .overlay(MetalRim(shape: Capsule(), width: 1.2))
+            }
+            Button { browser.downloads.finished = nil } label: {
+                PeekIcon(.close, size: 13).foregroundStyle(Look.secondary).frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.88)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
+        .environment(\.colorScheme, .dark)
+        .task(id: download.id) {
+            try? await Task.sleep(for: .seconds(8))
+            if browser.downloads.finished?.id == download.id { browser.downloads.finished = nil }
+        }
+    }
+}
+
 private struct ExtensionPopupView: UIViewControllerRepresentable {
     let controller: UIViewController
     func makeUIViewController(context: Context) -> UIViewController { controller }
@@ -147,8 +215,7 @@ private struct ExtensionPopupView: UIViewControllerRepresentable {
 /// Hosts the front tab's web view; tabs keep their own, so switching never reloads a page.
 struct WebViewHost: UIViewRepresentable {
     let webView: WKWebView
-    /// Extra room at the end of the page, on top of the safe area, so its last lines clear the bar.
-    var bottomInset: CGFloat = 0
+    let bottomInset: CGFloat
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ view: WKWebView, context: Context) {
         guard view.scrollView.contentInset.bottom != bottomInset else { return }

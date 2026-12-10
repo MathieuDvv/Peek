@@ -35,6 +35,8 @@ nonisolated struct SyncPairing {
 
         let websocket = NWProtocolWebSocket.Options()
         websocket.autoReplyPing = true
+        // A cookie jar can run to a few megabytes.
+        websocket.maximumMessageSize = 16 * 1024 * 1024
         if listening {
             websocket.setClientRequestHandler(.main) { _, headers in
                 let fromPage = headers.contains { $0.name.lowercased() == "origin" }

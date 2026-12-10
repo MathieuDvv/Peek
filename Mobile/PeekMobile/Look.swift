@@ -217,6 +217,8 @@ struct PeekSectionPicker<Item: Hashable>: View {
     let title: (Item) -> String
     let icon: (Item) -> HugeIcon
     var compact = true
+    /// Three or more pages in the wide style: only the selected one spells out its name.
+    var iconOnlyUnselected = false
     let select: (Item) -> Void
     @Namespace private var thumb
 
@@ -225,27 +227,26 @@ struct PeekSectionPicker<Item: Hashable>: View {
             ForEach(items, id: \.self) { item in
                 let selected = item == selection
                 Button {
-                    withAnimation(.spring(duration: 0.35, bounce: 0.15)) { select(item) }
+                    withAnimation(Motion.snappy) { select(item) }
+                    UISelectionFeedbackGenerator().selectionChanged()
                 } label: {
                     Group {
                         if compact {
-                            VStack(spacing: 2) {
-                                PeekIcon(icon(item), size: 16, stroke: 1.7)
-                                Text(title(item))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .opacity(selected ? 1 : 0)
-                            }
-                            .frame(width: 50, height: 38)
+                            // Icons only: the page's own title says where you are.
+                            PeekIcon(icon(item), size: 18, stroke: 1.7)
+                                .frame(width: 48, height: 38)
                         } else {
                             HStack(spacing: 0) {
                                 PeekIcon(icon(item), size: 16, stroke: 1.7)
                                     .frame(width: 34, height: 36)
-                                Text(title(item))
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .lineLimit(1)
-                                    .padding(.trailing, 10)
+                                if selected || !iconOnlyUnselected {
+                                    Text(title(item))
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                        .padding(.trailing, 12)
+                                        .transition(.blurFade)
+                                }
                             }
                         }
                     }
@@ -267,5 +268,42 @@ struct PeekSectionPicker<Item: Hashable>: View {
         .padding(3)
         .background(Capsule().fill(.black))
         .overlay(Capsule().strokeBorder(Look.hairline))
+    }
+}
+
+// MARK: - Motion
+
+/// One set of springs for the whole app, so every move feels like it comes from the same hand: quick to
+/// start, settling without a wobble you'd notice.
+enum Motion {
+    /// The notch turning into the command bar and back, tabs opening: the big shape changes.
+    static let morph = Animation.spring(response: 0.46, dampingFraction: 0.84)
+    /// Selections, toggles, small things snapping into place.
+    static let snappy = Animation.spring(response: 0.3, dampingFraction: 0.86)
+    /// The notch narrowing to a pill and back.
+    static let notch = Animation.spring(response: 0.42, dampingFraction: 0.8)
+    /// Content fading through, behind a shape that's moving.
+    static let fade = Animation.easeOut(duration: 0.18)
+}
+
+/// Fades with a soft blur and a slight scale, so content dissolves into a moving shape instead of popping.
+private struct BlurFade: ViewModifier {
+    let amount: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: amount * 8)
+            .opacity(1 - amount)
+            .scaleEffect(1 - amount * 0.06)
+    }
+}
+
+extension AnyTransition {
+    static var blurFade: AnyTransition {
+        .modifier(active: BlurFade(amount: 1), identity: BlurFade(amount: 0))
+    }
+
+    /// Rises a little while it blurs in; sinks back while it blurs out.
+    static var blurRise: AnyTransition {
+        .modifier(active: BlurFade(amount: 1), identity: BlurFade(amount: 0)).combined(with: .offset(y: 10))
     }
 }

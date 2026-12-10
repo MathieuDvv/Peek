@@ -32,6 +32,8 @@ final class Browser {
     var ask: AskSession?
     let sync = SyncLink()
     let extensions = MobileExtensions.shared
+    let history = MobileHistory.shared
+    let downloads = Downloads.shared
     var allTabs: [PageTab] { normalTabs + privateTabs }
     var everydayTabs: [PageTab] { normalTabs }
     var everydayActive: PageTab? { normalTabs.first { $0.id == normalActive } }
@@ -115,6 +117,11 @@ final class Browser {
         }
     }
 
+    func hasAdjacent(_ delta: Int) -> Bool {
+        guard let i = tabs.firstIndex(where: { $0.id == activeID }) else { return false }
+        return tabs.indices.contains(i + delta)
+    }
+
     func selectAdjacent(_ delta: Int) {
         guard let i = tabs.firstIndex(where: { $0.id == activeID }) else { return }
         let next = i + delta
@@ -128,7 +135,10 @@ final class Browser {
         tabs.remove(at: i)
         if !isPrivate { extensions.controller.didCloseTab(tab, windowIsClosing: false) }
         if tabs.isEmpty { newTab(); return }
-        if tab.id == activeID { select(tabs[min(i, tabs.count - 1)]) }
+        if tab.id == activeID {
+            // A popup that closes (a finished sign-in) goes back to the page that opened it.
+            select(tabs.first { $0.id == tab.openerID } ?? tabs[min(i, tabs.count - 1)])
+        }
         if !isPrivate { saveTabs() }
     }
 
@@ -184,7 +194,24 @@ final class Browser {
     }
 
     private func wire(_ tab: PageTab) {
+        tab.onOpenWindow = { [weak self, weak tab] configuration, url in
+            guard let self, let tab else { return nil }
+            let popup = PageTab(isPrivate: tab.isPrivate, popup: configuration, opening: url)
+            self.wire(popup)
+            if tab.isPrivate { self.privateTabs.insert(popup, at: (self.privateTabs.firstIndex { $0.id == tab.id } ?? -1) + 1) }
+            else {
+                self.normalTabs.insert(popup, at: (self.normalTabs.firstIndex { $0.id == tab.id } ?? -1) + 1)
+                self.extensions.controller.didOpenTab(popup)
+            }
+            if tab.isPrivate == self.isPrivate { self.select(popup) }
+            return popup
+        }
+        tab.onCloseRequested = { [weak self, weak tab] in
+            guard let self, let tab, tab.isPrivate == self.isPrivate else { return }
+            self.close(tab)
+        }
         if !tab.isPrivate {
+            tab.onVisited = { [weak self] url, title in self?.history.visit(url, title: title) }
             tab.onStateChanged = { [weak self, weak tab] in
                 guard let self, let tab else { return }
                 self.extensions.controller.didChangeTabProperties([.title, .URL], for: tab)

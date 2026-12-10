@@ -54,7 +54,11 @@ final class SyncLink {
     @ObservationIgnored private var siteRequest: (id: UUID, host: String, expires: Date)?
     @ObservationIgnored private var siteTimeout: Task<Void, Never>?
     @ObservationIgnored var onSiteTransfer: ((String) -> Void)?
+    @ObservationIgnored private var cookieSync: CookieSync?
     private(set) var history: [SyncedPage] = []
+    /// Extensions installed in Peek on the Mac, as it last listed them.
+    private(set) var macExtensions: [MacExtension] = []
+    @ObservationIgnored private var packageRequests: [String: CheckedContinuation<Data, Error>] = [:]
     private(set) var bookmarks: [SyncedPage] = []
     @ObservationIgnored var phoneSnapshot: (() -> [[String: Any]])?
     @ObservationIgnored private let cloud = CloudTabExchange()
@@ -230,6 +234,11 @@ final class SyncLink {
     }
 
     private func clearState() {
+        macExtensions = []
+        for (_, request) in packageRequests { request.resume(throwing: SyncLinkError.disconnected) }
+        packageRequests = [:]
+        cookieSync?.stop()
+        cookieSync = nil
         if siteRequest != nil {
             siteTransferMessage = "The nearby connection closed before the copy finished."
             siteRequest = nil
@@ -289,11 +298,63 @@ final class SyncLink {
             onScroll?(id, spot)
         case "siteSignIn":
             receiveSiteTransfer(json)
+        case CookieSync.messageType:
+            guard Settings.syncCookies else { return }
+            if cookieSync == nil {
+                let sync = CookieSync(store: WKWebsiteDataStore.default().httpCookieStore, winsConflicts: false) { [weak self] in
+                    self?.send($0)
+                }
+                sync.start(share: false)
+                cookieSync = sync
+            }
+            cookieSync?.receive(json)
+        case "extensions":
+            macExtensions = (json["items"] as? [[String: Any]] ?? []).compactMap { item in
+                guard let id = item["id"] as? String, let name = item["name"] as? String else { return nil }
+                return MacExtension(id: id, name: name, fromStore: item["fromStore"] as? Bool ?? false,
+                                    enabled: item["enabled"] as? Bool ?? true)
+            }
+        case "extensionPackage":
+            guard let id = json["id"] as? String, let request = packageRequests.removeValue(forKey: id) else { return }
+            if let zip = (json["zip"] as? String).flatMap({ Data(base64Encoded: $0) }) {
+                request.resume(returning: zip)
+            } else {
+                request.resume(throwing: SyncLinkError.message(json["error"] as? String ?? "The Mac couldn’t send it."))
+            }
         case "library":
             if let library = json["library"] as? [String: Any] { updateLibrary(library) }
         case "answer":
             onAnswer?(json)
         default: break
+        }
+    }
+
+    /// Asks the Mac what extensions it has.
+    func requestExtensions() {
+        if socket?.isReady == true { send(["type": "extensions"]) }
+    }
+
+    /// One Mac extension's files, zipped.
+    func fetchExtension(_ id: String) async throws -> Data {
+        guard socket?.isReady == true else { throw SyncLinkError.disconnected }
+        packageRequests.removeValue(forKey: id)?.resume(throwing: CancellationError())
+        return try await withCheckedThrowingContinuation { continuation in
+            packageRequests[id] = continuation
+            send(["type": "extensionPackage", "id": id])
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(60))
+                self?.packageRequests.removeValue(forKey: id)?.resume(throwing: SyncLinkError.message("The Mac took too long to answer."))
+            }
+        }
+    }
+
+    /// Follows the "Share sign-ins" switch: on asks the Mac for its jar, off stops listening to it.
+    func updateCookieSync() {
+        if Settings.syncCookies {
+            if socket?.isReady == true { send(["type": CookieSync.requestType]) }
+        } else {
+            cookieSync?.stop()
+            cookieSync = nil
         }
     }
 
@@ -371,5 +432,22 @@ final class SyncLink {
     private func send(_ message: [String: Any]) {
         guard let socket, let data = try? JSONSerialization.data(withJSONObject: message) else { return }
         socket.send(data)
+    }
+}
+
+struct MacExtension: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let fromStore: Bool
+    let enabled: Bool
+}
+
+enum SyncLinkError: LocalizedError {
+    case disconnected, message(String)
+    var errorDescription: String? {
+        switch self {
+        case .disconnected: "Your Mac isn’t connected nearby."
+        case .message(let text): text
+        }
     }
 }

@@ -30,6 +30,9 @@ enum CRX {
     }
 
     static func unzip(_ zip: Data, to folder: URL) throws {
+        #if os(iOS)
+        try ZipReader.extract(zip, to: folder)
+        #else
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
         try zip.write(to: tmp)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -45,6 +48,20 @@ enum CRX {
             let msg = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             throw Failure.unzip(msg)
         }
+        #endif
+    }
+
+    /// The Chrome Web Store's download address for an extension ID (what Chrome itself fetches).
+    static func storeURL(for id: String) -> URL {
+        let chromeVersion = "136.0.0.0"
+        return URL(string: "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=\(chromeVersion)&acceptformat=crx2,crx3&x=id%3D\(id)%26uc")!
+    }
+
+    /// Finds the 32-letter extension ID in a Chrome Web Store link (or a bare ID).
+    static func storeID(from input: String) -> String? {
+        let s = input.lowercased()
+        guard let r = s.range(of: "(^|[^a-p])([a-p]{32})([^a-p]|$)", options: .regularExpression) else { return nil }
+        return String(s[r]).filter { ("a"..."p").contains($0) }.suffix(32).description
     }
 
     /// The compatibility layer's manifest fixes: drops Chrome-only keys WebKit doesn't understand.

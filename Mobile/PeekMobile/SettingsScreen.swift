@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import WebKit
 
@@ -7,15 +8,17 @@ import WebKit
 struct SettingsScreen: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Page: String, CaseIterable, Identifiable {
-        case profile = "Profile", sync = "Sync", general = "General", privacy = "Privacy", ai = "AI"
+        case profile = "Profile", sync = "Sync", general = "General", extensions = "Extensions", privacy = "Privacy", ai = "AI"
         var id: String { rawValue }
         var icon: HugeIcon {
             switch self {
             case .profile: .ticket
             case .general: .settings
             case .sync: .phone
+            case .extensions: .puzzle
             case .privacy: .shieldOn
             case .ai: .sparkles
             }
@@ -32,7 +35,12 @@ struct SettingsScreen: View {
     @AppStorage(Settings.Key.aiEnabled) private var aiEnabled = true
     @AppStorage(Settings.Key.askModel) private var askModel = "auto"
     @AppStorage(Settings.Key.ticketName) private var ticketName = ""
+    @AppStorage(Settings.Key.syncCookies) private var syncCookies = true
+    @State private var clearedHistory = false
     @State private var clearedData = false
+    @State private var passkeyManager = ASAuthorizationWebBrowserPublicKeyCredentialManager()
+    @State private var passkeyAccess: ASAuthorizationWebBrowserPublicKeyCredentialManager.AuthorizationState?
+    @State private var requestingPasskeyAccess = false
     @AppStorage(MobileBlockerPreferences.enabledKey) private var blockerEnabled = true
     @State private var blockerStatus = ContentBlocker.shared.statusText
 
@@ -47,10 +55,13 @@ struct SettingsScreen: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    // The nav shows icons only; the page names itself here.
+                    Text(page.rawValue.uppercased()).font(Look.display(34)).padding(.leading, 4)
                     switch page {
                     case .profile: profilePage
                     case .general: generalPage
                     case .sync: syncPage
+                    case .extensions: extensionsPage
                     case .privacy: privacyPage
                     case .ai: aiPage
                     }
@@ -60,7 +71,7 @@ struct SettingsScreen: View {
                 .padding(.top, 14)
                 .padding(.bottom, 40)
                 .id(page)
-                .transition(.opacity)
+                .transition(.blurRise)
             }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -70,6 +81,19 @@ struct SettingsScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .blockerListsDidChange)) { _ in
             blockerStatus = ContentBlocker.shared.statusText
         }
+        .animation(Motion.morph, value: page)
+        .task(id: page) {
+            if page == .general {
+                isDefaultBrowser = (try? UIApplication.shared.isDefault(.webBrowser)) ?? false
+            }
+            if page == .privacy { refreshPasskeyAccess() }
+            if page == .extensions { browser.sync.requestExtensions() }
+        }
+        .modifier(ExtensionPrompts(extensions: browser.extensions, active: true))
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, page == .privacy { refreshPasskeyAccess() }
+        }
+        .onChange(of: syncCookies) { _, _ in browser.sync.updateCookieSync() }
         .onChange(of: blockerEnabled) { _, enabled in
             if enabled { ContentBlocker.shared.start() }
             ContentBlocker.shared.reapplyAll()
@@ -84,6 +108,9 @@ struct SettingsScreen: View {
             Text("Enter the code from Settings › Sync in Peek on your Mac.")
         }
     }
+
+    /// Whether iOS opens web links in Peek (asked only while General is showing; iOS limits how often).
+    @State private var isDefaultBrowser = false
 
     // MARK: Pages
 
@@ -104,7 +131,16 @@ struct SettingsScreen: View {
     }
 
     @ViewBuilder private var generalPage: some View {
-        SettingsSection("Defaults") {
+        SettingsSection("Defaults", note: "Choose Peek under Default Browser App in its page of the Settings app, and links from every app open here.") {
+            SettingsRow("Default browser", detail: isDefaultBrowser ? "Links from other apps open in Peek" : "Open links from other apps in Peek") {
+                if isDefaultBrowser {
+                    PeekIcon(.shieldOn, size: 18).foregroundStyle(Look.live)
+                } else {
+                    PeekButton("Settings…") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+            }
             SettingsRow("Search engine", detail: "And its suggestions as you type") {
                 PeekMenu(selection: $search, options: Settings.SearchEngine.allCases.map(\.rawValue))
             }
@@ -134,6 +170,11 @@ struct SettingsScreen: View {
             if sync.hasPairing, !sync.cloudStatus.isEmpty {
                 SettingsRow("iCloud", detail: sync.cloudStatus) { EmptyView() }
             }
+            if sync.hasPairing {
+                SettingsRow("Share sign-ins", detail: "Cookies stay in step with your Mac while it’s nearby") {
+                    PeekToggle(isOn: $syncCookies)
+                }
+            }
             if sync.connected || sync.hasCloudTabs {
                 SettingsRow("Tabs on \(sync.device)", detail: "\(sync.pins.count) pinned") {
                     Text("\(sync.tabs.count)").font(.system(size: 15, weight: .semibold, design: .monospaced))
@@ -143,7 +184,91 @@ struct SettingsScreen: View {
         }
     }
 
+    @State private var storeLink = ""
+
+    @ViewBuilder private var extensionsPage: some View {
+        let extensions = browser.extensions
+        let sync = browser.sync
+        SettingsSection("On this iPhone", note: "Extensions run in everyday tabs; open them from the command bar. Private tabs never run them.") {
+            if extensions.installed.isEmpty {
+                SettingsRow("No extensions yet", detail: "Bring them over from your Mac or the Chrome Web Store") { EmptyView() }
+            }
+            ForEach(extensions.installed) { item in
+                SettingsRow(item.name, detail: extensions.issues[item.id] ?? (item.enabled ? "On" : "Off"), icon: .puzzle) {
+                    HStack(spacing: 8) {
+                        if item.enabled, let options = extensions.optionsURL(for: item.id) {
+                            Button {
+                                _ = browser.openExtensionTab(options, activate: true)
+                                dismiss()
+                            } label: {
+                                PeekIcon(.settings, size: 18).foregroundStyle(Look.secondary)
+                                    .frame(width: 36, height: 36)
+                                    .background(Circle().fill(Color.white.opacity(0.08)))
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("\(item.name) options")
+                        }
+                        PeekToggle(isOn: Binding(get: { item.enabled }, set: { extensions.setEnabled($0, for: item.id) }))
+                    }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { try? extensions.remove(item.id) } label: { Label("Remove", systemImage: "trash") }
+                }
+            }
+        }
+        if sync.connected {
+            let missing = sync.macExtensions.filter { !extensions.isInstalled(source: $0.id) }
+            SettingsSection("From \(sync.device)", note: sync.macExtensions.isEmpty ? "Peek on your Mac has no extensions." : "Store extensions come fresh from the Chrome Web Store; others are copied from your Mac.") {
+                if !sync.macExtensions.isEmpty, missing.isEmpty {
+                    SettingsRow("All here", detail: "Every extension on your Mac is on this iPhone") { EmptyView() }
+                }
+                ForEach(missing) { ext in
+                    SettingsRow(ext.name, detail: ext.fromStore ? "Chrome Web Store" : "Copied from \(sync.device)", icon: .puzzle) {
+                        if extensions.fetching.contains(ext.id) {
+                            ProgressView().tint(.white)
+                        } else {
+                            PeekButton("Add") { extensions.offer { try await extensions.prepareMacImport(ext, sync: sync) } }
+                        }
+                    }
+                }
+            }
+        }
+        SettingsSection("Chrome Web Store", note: "Paste an extension’s store link, or open the store and choose Add to Peek from the command bar on its page.") {
+            SettingsRow("Store link", detail: nil) {
+                HStack(spacing: 8) {
+                    TextField("chromewebstore.google.com/…", text: $storeLink)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.system(size: 14)).frame(minWidth: 120)
+                    if extensions.fetching.isEmpty {
+                        PeekButton("Add") {
+                            let link = storeLink
+                            storeLink = ""
+                            extensions.offer { try await extensions.prepareStoreImport(link) }
+                        }
+                        .disabled(CRX.storeID(from: storeLink) == nil)
+                    } else {
+                        ProgressView().tint(.white).frame(width: 54)
+                    }
+                }
+            }
+            SettingsRow("Browse the store", detail: "Opens in a new tab") {
+                PeekButton("Open") {
+                    browser.newTab(URL(string: "https://chromewebstore.google.com/category/extensions"))
+                    dismiss()
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var privacyPage: some View {
+        SettingsSection("Sign-in") {
+            SettingsRow("Passkeys", detail: passkeyDetail) {
+                if passkeyAccess == .notDetermined {
+                    PeekButton("Allow…", action: requestPasskeyAccess)
+                        .disabled(requestingPasskeyAccess)
+                }
+            }
+        }
         SettingsSection("Blocker") {
             SettingsRow("Block ads and trackers", icon: .shieldOn) { PeekToggle(isOn: $blockerEnabled) }
             if blockerEnabled {
@@ -158,6 +283,15 @@ struct SettingsScreen: View {
                     .disabled(browser.privateTabCount == 0)
             }
         }
+        SettingsSection("History", note: "Pages you visit in everyday tabs, on this iPhone only.") {
+            SettingsRow("Clear history", detail: clearedHistory ? "Cleared" : "\(browser.history.entries.count) visits") {
+                PeekButton("Clear") {
+                    browser.history.clear()
+                    clearedHistory = true
+                }
+                .disabled(browser.history.entries.isEmpty)
+            }
+        }
         SettingsSection("Site data") {
             SettingsRow("Website data", detail: clearedData ? "Cleared" : "Cookies and storage from every site") {
                 PeekButton("Clear…") {
@@ -166,6 +300,30 @@ struct SettingsScreen: View {
                         clearedData = true
                     }
                 }
+            }
+        }
+    }
+
+    private var passkeyDetail: String {
+        switch passkeyAccess {
+        case .authorized: "Passkey access is allowed"
+        case .denied: "iOS hasn’t allowed Peek to use passkeys"
+        case .notDetermined: "Allow Peek to use passkeys on websites"
+        default: "Checking access…"
+        }
+    }
+
+    private func refreshPasskeyAccess() {
+        passkeyAccess = passkeyManager.authorizationStateForPlatformCredentials
+    }
+
+    private func requestPasskeyAccess() {
+        guard !requestingPasskeyAccess else { return }
+        requestingPasskeyAccess = true
+        passkeyManager.requestAuthorizationForPublicKeyCredentials { access in
+            Task { @MainActor in
+                passkeyAccess = access
+                requestingPasskeyAccess = false
             }
         }
     }
