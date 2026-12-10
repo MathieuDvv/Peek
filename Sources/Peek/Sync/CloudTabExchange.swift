@@ -9,7 +9,9 @@ final class CloudTabExchange {
         #if targetEnvironment(simulator)
         false
         #else
+        // A Bool from scripts/build.sh and the iPhone's plist, "YES" from Xcode's build setting.
         Bundle.main.object(forInfoDictionaryKey: "PeekCloudSync") as? Bool == true
+            || Bundle.main.object(forInfoDictionaryKey: "PeekCloudSync") as? String == "YES"
         #endif
     }
 
